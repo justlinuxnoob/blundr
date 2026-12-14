@@ -13,8 +13,10 @@ export interface GameRecord {
   pgn: string;
   white: PlayerInfo;
   black: PlayerInfo;
-  /** Which side the extension user played, when known. */
+  /** Which side the extension user played. Only set when the page shows who is logged in. */
   userColor?: Color;
+  /** Chess.com username of the logged-in user who captured this game, if any. */
+  account?: string;
   result: GameResult;
   termination?: string;
   timeControl?: string;
@@ -25,6 +27,8 @@ export interface GameRecord {
 
 export type Classification =
   | 'book'
+  | 'brilliant'
+  | 'great'
   | 'best'
   | 'excellent'
   | 'good'
@@ -42,6 +46,8 @@ export interface PositionEval {
   best?: string;
   /** Principal variation in UCI notation. */
   pv: string[];
+  /** Second-best engine line (MultiPV 2), White POV like everything here. */
+  second?: { move: string; win: number; cp?: number; mate?: number };
   depth: number;
   terminal?: 'checkmate' | 'stalemate' | 'draw';
 }
@@ -57,6 +63,10 @@ export interface MoveReview {
   /** Drop in the mover's winning chances, 0..100. */
   winDrop: number;
   accuracy: number;
+  /** Mover's clock: seconds left before the move, after it, and spent on it. */
+  clockBefore?: number;
+  clockLeft?: number;
+  timeSpent?: number;
 }
 
 export type ClassCounts = Record<Classification, number>;
@@ -72,7 +82,7 @@ export interface SavedReview extends GameRecord {
   opening?: string;
 }
 
-export type DepthSetting = 'fast' | 'normal' | 'deep';
+export type DepthSetting = 'normal' | 'deep';
 export type BoardTheme = 'slate' | 'walnut' | 'sage';
 
 export interface Settings {

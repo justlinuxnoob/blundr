@@ -18,33 +18,21 @@ export function moveAccuracy(winBefore: number, winAfter: number): number {
   return Math.max(0, Math.min(100, raw + 1));
 }
 
-export function classify(opts: {
-  winDrop: number;
-  isBest: boolean;
-  isBook: boolean;
-  forced: boolean;
-}): Classification {
-  if (opts.isBook) return 'book';
-  if (opts.isBest || opts.forced) return 'best';
-  const d = opts.winDrop;
-  if (d < 2) return 'excellent';
-  if (d < 5) return 'good';
-  if (d < 10) return 'inaccuracy';
-  if (d < 20) return 'mistake';
-  return 'blunder';
-}
-
 export const CLASSIFICATIONS: Classification[] = [
-  'book',
+  'brilliant',
+  'great',
   'best',
   'excellent',
   'good',
+  'book',
   'inaccuracy',
   'mistake',
   'blunder',
 ];
 
 export const CLASS_LABEL: Record<Classification, string> = {
+  brilliant: 'Brilliant',
+  great: 'Great',
   book: 'Book',
   best: 'Best',
   excellent: 'Excellent',
@@ -55,7 +43,7 @@ export const CLASS_LABEL: Record<Classification, string> = {
 };
 
 export function emptyCounts(): ClassCounts {
-  return { book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
+  return { brilliant: 0, great: 0, book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
 }
 
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
