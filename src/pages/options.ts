@@ -2,7 +2,7 @@ import '@fontsource-variable/inter';
 import './styles/base.css';
 import './page.css';
 import { BUDGETS } from '../engine/engine';
-import { clearReviews, countReviews } from '../shared/db';
+import { clearAll, countGames } from '../shared/db';
 import { clearPendingGames, getSettings, saveSettings } from '../shared/storage';
 import type { BoardTheme, DepthSetting, Settings } from '../shared/types';
 import { confirmDialog, renderTopbar, toast } from './lib/chrome-ui';
@@ -20,7 +20,7 @@ let settings: Settings;
 
 async function render() {
   settings = await getSettings();
-  const count = await countReviews().catch(() => 0);
+  const count = await countGames().catch(() => 0);
   app.innerHTML = `<div class="page settings">
     <div class="page-head"><div><h1>Settings</h1></div></div>
 
@@ -57,7 +57,7 @@ async function render() {
       </div>
 
       <div class="section">
-        <div><h3>Saved games</h3><p class="num">${count} review${count === 1 ? '' : 's'} stored in this browser.</p></div>
+        <div><h3>Saved games</h3><p class="num">${count} game${count === 1 ? '' : 's'} in My games.</p></div>
         <button class="btn danger" id="wipe" ${count ? '' : 'disabled'}>Delete all saved games</button>
       </div>
     </div>
@@ -84,12 +84,12 @@ async function render() {
   document.getElementById('wipe')!.addEventListener('click', async () => {
     const ok = await confirmDialog({
       title: 'Delete all saved games?',
-      body: `This permanently removes ${count} review${count === 1 ? '' : 's'} from this browser. This can't be undone.`,
+      body: `This permanently removes ${count} game${count === 1 ? '' : 's'} and their analysis from this browser. This can't be undone.`,
       confirm: 'Delete all',
       danger: true,
     });
     if (!ok) return;
-    await clearReviews();
+    await clearAll();
     await clearPendingGames();
     await render();
     toast('All saved games deleted');

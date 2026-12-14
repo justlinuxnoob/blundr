@@ -21,6 +21,7 @@ export default defineConfig({
         review: resolve(pages, 'review.html'),
         games: resolve(pages, 'games.html'),
         options: resolve(pages, 'options.html'),
+        stats: resolve(pages, 'stats.html'),
       },
     },
   },

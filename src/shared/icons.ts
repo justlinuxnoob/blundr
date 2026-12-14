@@ -50,6 +50,7 @@ export const ICON = {
   pause: ui('<path d="M5.5 3.5v9M10.5 3.5v9"/>'),
   refresh: ui('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/>'),
   search: ui('<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/>'),
+  stats: ui('<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>'),
   clock: ui('<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2 1.4"/>'),
 };
 

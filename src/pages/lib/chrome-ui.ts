@@ -1,6 +1,6 @@
 import { ICON, logoMark } from '../../shared/icons';
 
-type Page = 'review' | 'games' | 'settings';
+type Page = 'review' | 'games' | 'stats' | 'settings';
 
 /** Shared header for the full-page views. */
 export function renderTopbar(active: Page): HTMLElement {
@@ -10,6 +10,7 @@ export function renderTopbar(active: Page): HTMLElement {
     <a class="brand" href="games.html">${logoMark(24)}<span>Blundr</span></a>
     <nav>
       <a href="games.html" class="${active === 'games' ? 'active' : ''}">${ICON.games}My games</a>
+      <a href="stats.html" class="${active === 'stats' ? 'active' : ''}">${ICON.stats}Stats</a>
       <a href="options.html" class="${active === 'settings' ? 'active' : ''}">${ICON.settings}Settings</a>
     </nav>
     <div class="spacer"></div>`;
