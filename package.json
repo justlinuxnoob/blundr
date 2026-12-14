@@ -1,0 +1,26 @@
+{
+  "name": "afterboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Free, fully local chess game review. Stockfish runs in your browser.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "icons": "node scripts/icons.mjs",
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "zip": "npm run build && node scripts/zip.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "chess.js": "^1.4.0",
+    "chessground": "^9.2.1",
+    "stockfish": "^19.0.2"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/chrome": "^0.3.10",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  }
+}
