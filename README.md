@@ -36,7 +36,10 @@ Blundr is a Chrome extension (Manifest V3). When a game on Chess.com ends, a car
 - **Best move arrow and best line** for every move that wasn't the best.
 - **Eval bar and eval graph**. Click the graph to jump to a move.
 - **Time chart**: time spent on every move from the PGN clock data, with blunders made under 30 seconds left flagged as *Time trouble*.
-- **My games**: every review is saved in IndexedDB and reopens instantly.
+- **Import your history**: bring in past games from Chess.com's public archive (last month, 3 months, 12 months or all time). New games sync automatically when you open My games (at most once an hour), or with *Sync new games*.
+- **My games**: every game in one list, with filters for time control, result and analyzed/not analyzed, plus opponent search. Stays fast with thousands of games. Opening a game analyzes it on the spot; reviews reopen instantly.
+- **Analyze all**: analyzes imported games in the background, newest first, on at most half your CPU cores. Pause and resume any time. It continues where it left off the next time you open My games.
+- **Stats**: rating over time per time control, win/draw/loss overall and by color, and your openings with win rates (best and worst highlighted). From analyzed games: accuracy over time, blunders per game and by game phase, and how many blunders happen in time trouble. Filter by time control and period.
 - **Settings**: game-end card on/off, analysis strength (Normal or Deep), board theme, delete all saved games.
 - **Keyboard**: `←` `→` step through moves, `Home` / `End` jump, `F` flips the board.
 
@@ -109,6 +112,7 @@ npm install
 npm run build      # builds the extension into dist/
 npm test           # unit tests + Opera Game through the full pipeline with real Stockfish
 npm run bench      # optional: time the analysis with 1, 2, 4 and max workers
+LIVE_USER=<public username> npm run test:live   # optional: real import of the last month, nothing is saved
 npm run zip        # builds and zips dist/ into release/blundr-<version>.zip (needs the `zip` CLI)
 npm run icons      # re-renders public/icons/*.png from assets/logo.svg
 ```
@@ -119,10 +123,16 @@ src/
   background.ts          service worker: tracks games in progress, stores finished games, opens reviews
   content/               Chess.com content script: game-state detection, page reading, game-end card
   engine/                Stockfish wrapper (UCI), worker pool, progressive analyzer
-  pages/                 popup, review, My games, settings
-  shared/                storage, IndexedDB, Chess.com API, classification, key moments, clocks, opening book
+  pages/                 popup, review, My games, Stats, settings
+  shared/                storage, IndexedDB, Chess.com API, importer, stats, classification, key moments, clocks, opening book
 tests/                   Vitest tests
 ```
+
+## Importing games
+
+My games → **Import games**. The username is filled in automatically when Blundr has seen you logged in on Chess.com. Blundr reads the public archive index (`/pub/player/{username}/games/archives`), then each monthly archive, one request at a time with a short pause between requests. Games already in My games are skipped (by game ID), and variants like Chess960 are left out. Imported games show as *Not analyzed* until you open them or run *Analyze all*.
+
+Stats only count games where Blundr knows which side you played, which is every imported game. Blunder phases: *opening* is the first 10 moves; *endgame* starts when 6 or fewer knights, bishops, rooks and queens are left.
 
 ## How a game gets into Blundr
 
@@ -135,7 +145,7 @@ tests/                   Vitest tests
 | Permission | Why |
 | --- | --- |
 | `storage` | Settings, the last finished game, and which tabs have a game in progress (for the fair-play lock). |
-| Host access to `https://api.chess.com/*` | Downloads the official PGN of a finished game from Chess.com's public, read-only API. |
+| Host access to `https://api.chess.com/*` | Downloads the official PGN of a finished game, and your public game archive when you import or sync, from Chess.com's read-only public API. |
 | Content script on `https://www.chess.com/*` | Detects when a game ends, reads the move list, and shows the game-end card. It does not analyze anything. |
 
 The extension pages also set `'wasm-unsafe-eval'` in their CSP, which Chrome requires to run Stockfish's WebAssembly. There is no remote code, analytics or tracking. See [PRIVACY.md](PRIVACY.md).

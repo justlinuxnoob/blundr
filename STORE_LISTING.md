@@ -25,7 +25,8 @@ WHAT YOU GET
 • The best move as an arrow, plus the engine's best line, for every move you could have played better
 • Eval bar and eval graph; click the graph to jump to any move
 • Time chart showing how long each move took, with blunders in time trouble flagged
-• My games: every review is saved and reopens instantly
+• Import your past games and see your stats: rating over time, results by color, best and worst openings, accuracy trend, and when your blunders happen
+• My games: every game in one fast, filterable list; analyze them all in the background
 • Fast on any computer: results in seconds, refined in the background
 • Board themes and two analysis strengths
 
