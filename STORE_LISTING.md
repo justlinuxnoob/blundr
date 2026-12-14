@@ -26,7 +26,8 @@ WHAT YOU GET
 • Eval bar and eval graph; click the graph to jump to any move
 • Time chart showing how long each move took, with blunders in time trouble flagged
 • My games: every review is saved and reopens instantly
-• Board themes and two analysis depths
+• Fast on any computer: results in seconds, refined in the background
+• Board themes and two analysis strengths
 
 NO ACCOUNT, NO SUBSCRIPTION
 • Analysis runs on your computer with Stockfish (WebAssembly)

@@ -29,7 +29,7 @@ Blundr is a Chrome extension (Manifest V3). When a game on Chess.com ends, a car
 
 - **Game-end card** in the top-right corner of Chess.com with the result and a *Review game* button. Rendered in a Shadow DOM so Chess.com's styles can't break it. Hides itself after 20 seconds.
 - **Toolbar popup**: *Review this game* on a finished game page, otherwise *Review last game*. During a game it only says *Finish your game first*.
-- **Stockfish 19** (WebAssembly, lite NNUE, single-threaded) in a Web Worker, with MultiPV 2 so every position has a best and second-best line.
+- **Fast on any PC.** Stockfish 19 (WebAssembly, Lite NNUE) runs in several Web Workers in parallel. The eval graph, accuracy and mistakes appear within a few seconds, then the analysis refines in the background.
 - **Move classifications** using chess.com's published expected-points cutoffs: Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Blunder. Icons appear in the move list and on the board.
 - **Key moments**: the three biggest swings of the game in plain words, for example *"Move 23 Nxe5: Blunder, hangs the knight. Best was Nf5"*. Click one to jump there.
 - **Accuracy** per player (Lichess formula) and a count of each classification.
@@ -37,7 +37,7 @@ Blundr is a Chrome extension (Manifest V3). When a game on Chess.com ends, a car
 - **Eval bar and eval graph**. Click the graph to jump to a move.
 - **Time chart**: time spent on every move from the PGN clock data, with blunders made under 30 seconds left flagged as *Time trouble*.
 - **My games**: every review is saved in IndexedDB and reopens instantly.
-- **Settings**: game-end card on/off, analysis depth (Normal, depth 16, or Deep, depth 20), board theme, delete all saved games.
+- **Settings**: game-end card on/off, analysis strength (Normal or Deep), board theme, delete all saved games.
 - **Keyboard**: `←` `→` step through moves, `Home` / `End` jump, `F` flips the board.
 
 ## How moves are classified
@@ -55,6 +55,34 @@ All thresholds live in [`src/shared/classify-config.ts`](src/shared/classify-con
 | Great | The best move, and the second-best move is at least 0.10 worse (the only good move). Not awarded when the position was already lost, for checkmating moves, or for plain recaptures. |
 | Brilliant | A sound sacrifice. Best or near-best (loss ≤ 0.02); after the opponent's best captures are resolved by static exchange the player is down 2+ pawns (1+ below 1200 rating); win chance after the move ≥ 0.50; and the second-best move did not also leave the player completely winning. A sacrifice followed by forced mate within 6 moves always counts. |
 | Book | Early moves that follow a small built-in opening book |
+
+## How the analysis works
+
+Code: [`src/engine/analyzer.ts`](src/engine/analyzer.ts), [`src/engine/pool.ts`](src/engine/pool.ts).
+
+- **Parallel workers.** One single-threaded Stockfish per worker, each analyzing a different position. Workers = CPU cores − 1 (min 1, max 8), capped at 2–3 on devices with ≤4 GB of memory. Each engine uses a 16 MB hash. The page itself never runs the engine, so it stays responsive.
+- **Fixed node budgets** instead of depth, so timing is predictable and the result is the same on every machine. Every search starts from a cleared hash, so the result is also the same for any number of workers.
+- **Book moves are skipped.** Leading moves found in the built-in opening book are marked Book without being searched.
+- **Passes:**
+  1. *Quick*: every position, 2 lines, 30k nodes. Eval graph, accuracy, mistakes and Key moments show up after this.
+  2. *Full*: 200k nodes, 1 line. Positions where the move played could be Great or Brilliant (best move with a clear gap to the 2nd-best, or a material sacrifice) get 2 lines and 350k nodes instead.
+  3. *Checks*: the position after any move that looks like a Mistake or Blunder is re-searched with 1M nodes, since a shallow search that misses a refutation makes a good move look bad. Moves that become Great/Brilliant candidates get a 2-line search.
+- Brilliant and Great are only awarded once the 2nd-best line is known. Until then a small *Refining…* indicator shows.
+- **Deep** uses 1M / 1.5M / 3M nodes for the same passes. It is about 3× slower and catches very deep combinations that Normal can miss (for example Kasparov's 24.Rxd4!! / 25.Re7+ against Topalov).
+
+The multi-threaded Stockfish build was tested too (cross-origin isolated extension pages). It was slower for this workload: resetting it between positions costs about 66 ms instead of 6 ms, and short searches run slower. So Blundr parallelizes across workers instead.
+
+### Benchmark
+
+Chrome 159, 8-core desktop, Normal strength. Times are from opening the review tab (page load and engine start included). "First results" is when the eval graph, accuracy and mistakes appear. 1 worker approximates a cheap laptop.
+
+| Game | Plies | v1.1 (old) | 1 worker | 2 workers | 4 workers | 7 workers (max) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Opera Game (Morphy, 1858) | 33 | 27.6 s | 3.0 s / 27.7 s | 2.0 s / 14.9 s | 1.8 s / 9.2 s | 2.1 s / 8.4 s |
+| Kasparov–Topalov, 1999 | 87 | 86.5 s | 7.4 s / 59.5 s | 4.6 s / 31.0 s | 3.7 s / 18.0 s | 3.4 s / 15.2 s |
+| 3-minute blitz game | 95 | 78.6 s | 7.7 s / 59.6 s | 5.0 s / 32.3 s | 3.9 s / 18.8 s | 3.6 s / 16.2 s |
+
+Cells show *first results / done*. v1.1 showed nothing until it was done. Run `npm run bench` to reproduce in Node (child processes as workers).
 
 ## Fair play
 
@@ -79,7 +107,8 @@ Requires Node.js 20+.
 ```bash
 npm install
 npm run build      # builds the extension into dist/
-npm test           # unit tests + Opera Game test with real Stockfish
+npm test           # unit tests + Opera Game through the full pipeline with real Stockfish
+npm run bench      # optional: time the analysis with 1, 2, 4 and max workers
 npm run zip        # builds and zips dist/ into release/blundr-<version>.zip (needs the `zip` CLI)
 npm run icons      # re-renders public/icons/*.png from assets/logo.svg
 ```
@@ -89,7 +118,7 @@ src/
   manifest.json
   background.ts          service worker: tracks games in progress, stores finished games, opens reviews
   content/               Chess.com content script: game-state detection, page reading, game-end card
-  engine/engine.ts       Stockfish wrapper (UCI, MultiPV 2)
+  engine/                Stockfish wrapper (UCI), worker pool, progressive analyzer
   pages/                 popup, review, My games, settings
   shared/                storage, IndexedDB, Chess.com API, classification, key moments, clocks, opening book
 tests/                   Vitest tests
@@ -99,7 +128,7 @@ tests/                   Vitest tests
 
 1. When a game ends, the content script reads the moves, players and result from the page. "You" is only set when the page shows the logged-in Chess.com username. Otherwise Blundr uses neutral wording like "White won".
 2. Blundr looks the game up in the public Chess.com API (`https://api.chess.com/pub/player/{username}/games/{YYYY}/{MM}`) for the official PGN, ratings, time control and clock times. Games against bots aren't in the public archive, so those use the moves read from the page (no clock chart).
-3. The review page analyzes every position and saves the result to IndexedDB.
+3. The review page analyzes the game (see *How the analysis works*) and saves the result to IndexedDB.
 
 ## Permissions
 
