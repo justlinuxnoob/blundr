@@ -15,13 +15,19 @@ Blundr is a Chrome extension (Manifest V3). When a game on Chess.com ends, a car
 
 ## Screenshots
 
-| Overview | Moves |
-| --- | --- |
-| ![Review overview](docs/screenshots/review-overview.png) | ![Move by move](docs/screenshots/review-moves.png) |
+The [Opera Game](https://en.wikipedia.org/wiki/Opera_Game) (Morphy, 1858) with sample 10-minute clocks; Stats and My games use generated sample games.
 
-| My games | Toolbar popup | Settings |
+| Overview | Moves and a variation |
+| --- | --- |
+| ![Review overview](docs/screenshots/review-overview.png) | ![Move list with a variation](docs/screenshots/review-moves.png) |
+
+| Legal moves | Stats |
+| --- | --- |
+| ![Queen selected with legal-move dots](docs/screenshots/review-dots.png) | ![Stats](docs/screenshots/stats.png) |
+
+| My games | Settings | Toolbar popup |
 | --- | --- | --- |
-| ![My games](docs/screenshots/games.png) | ![Toolbar popup](docs/screenshots/popup.png) | ![Settings](docs/screenshots/settings.png) |
+| ![My games](docs/screenshots/games.png) | ![Settings](docs/screenshots/settings.png) | ![Toolbar popup](docs/screenshots/popup.png) |
 
 <!-- Placeholder: add a screenshot or GIF of the game-end card on Chess.com (docs/screenshots/game-end-card.png). -->
 

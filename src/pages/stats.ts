@@ -80,9 +80,9 @@ async function render() {
   const ratings = ratingSeries(list);
   const openings = openingsTable(list).slice(0, 12);
   const a = analyzedStats(list);
-  const latest = (['rapid', 'blitz', 'bullet', 'daily'] as TimeClass[])
-    .filter((c) => ratings[c]?.length)
-    .map((c) => [c, ratings[c]![ratings[c]!.length - 1].rating] as const);
+  /** Time controls with rated games, in a fixed order for the legend, chart and current ratings. */
+  const ratedTcs = (['rapid', 'blitz', 'bullet', 'daily'] as TimeClass[]).filter((c) => ratings[c]?.length);
+  const latest = ratedTcs.map((c) => [c, ratings[c]![ratings[c]!.length - 1].rating] as const);
 
   app.innerHTML = `<div class="page wide">
     <div class="page-head">
@@ -114,10 +114,10 @@ async function render() {
 
     <div class="stats-grid" style="margin-top:12px">
       <div class="card panel span2">
-        <div class="section-title" style="margin:0 0 12px"><h3>Rating</h3><div class="legend">${(Object.keys(ratings) as TimeClass[])
+        <div class="section-title" style="margin:0 0 12px"><h3>Rating</h3><div class="legend">${ratedTcs
           .map((c) => `<span><i style="background:${TC_COLOR[c]}"></i>${TC_LABEL[c]}</span>`)
           .join('')}</div></div>
-        ${Object.keys(ratings).length ? '<div class="chart-box" id="c-rating"></div>' : '<p class="empty-note">No rated games in this selection.</p>'}
+        ${ratedTcs.length ? '<div class="chart-box" id="c-rating"></div>' : '<p class="empty-note">No rated games in this selection.</p>'}
       </div>
 
       <div class="card panel">
@@ -196,7 +196,7 @@ async function render() {
 
   const cr = document.getElementById('c-rating');
   if (cr) {
-    const daily = (Object.entries(ratings) as [TimeClass, { t: number; rating: number }[]][]).map(([c, s]) => [c, dailyRatings(s)] as const);
+    const daily = ratedTcs.map((c) => [c, dailyRatings(ratings[c]!)] as const);
     const times = daily.flatMap(([, s]) => s.map((p) => p.t));
     const span = Math.max(...times) - Math.min(...times);
     lineChart(

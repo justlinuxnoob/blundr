@@ -62,5 +62,5 @@ Does not collect or use any user data.
 ## Assets
 
 - Icon 128×128: `public/icons/icon128.png`
-- Screenshots 1280×800: `docs/store/*.png`
+- Screenshots 1280×800 (five, in this order): `docs/store/review-overview-1280x800.png`, `review-moves-1280x800.png`, `review-dots-1280x800.png`, `stats-1280x800.png`, `settings-1280x800.png`
 - Small promo tile 440×280: to do
