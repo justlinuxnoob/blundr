@@ -5,6 +5,7 @@ import { BUDGETS, ENGINE_URL, Engine } from '../engine/engine';
 import { EnginePool } from '../engine/pool';
 import { analyzeRecord } from '../engine/review-builder';
 import { fetchJson } from '../shared/chesscom';
+import { cleanOpeningName } from '../shared/game-meta';
 import { deleteGame, gameIds, getGame, listGames, putGames, saveReview } from '../shared/db';
 import { escapeHtml, formatDate, formatTimeControl, outcomeFor } from '../shared/format';
 import { ICON, logoMark } from '../shared/icons';
@@ -187,7 +188,7 @@ function rowHtml(g: GameEntry): string {
   const me: Color = g.userColor ?? 'white';
   const opp: Color = me === 'white' ? 'black' : 'white';
   const tc = formatTimeControl(g.timeControl);
-  const opening = g.opening ?? g.openingName ?? g.openingFamily ?? '—';
+  const opening = g.opening ?? cleanOpeningName(g.openingName ?? g.openingFamily) ?? '—';
   const acc = g.analyzed && g.accuracy
     ? `<span class="cell-acc num">${g.accuracy[me].toFixed(1)}<span class="opp">/ ${g.accuracy[opp].toFixed(1)}</span></span>`
     : '<span class="not-analyzed">Not analyzed</span>';

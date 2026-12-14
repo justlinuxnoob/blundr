@@ -5,7 +5,7 @@ import { listGames } from '../shared/db';
 import { escapeHtml } from '../shared/format';
 import { logoMark } from '../shared/icons';
 import { getImportState, watchGameInProgress } from '../shared/storage';
-import { analyzedStats, openingsTable, pct, ratingSeries, rollingAverage, userGames, wdl, type Wdl } from '../shared/stats';
+import { analyzedStats, dailyRatings, openingsTable, pct, ratingSeries, rollingAverage, userGames, wdl, type Wdl } from '../shared/stats';
 import type { GameEntry, Phase, TimeClass } from '../shared/types';
 import { blockedHtml, renderTopbar } from './lib/chrome-ui';
 import { lineChart } from './lib/charts';
@@ -80,7 +80,9 @@ async function render() {
   const ratings = ratingSeries(list);
   const openings = openingsTable(list).slice(0, 12);
   const a = analyzedStats(list);
-  const latest = (Object.entries(ratings) as [TimeClass, { t: number; rating: number }[]][]).map(([c, s]) => [c, s[s.length - 1].rating] as const);
+  const latest = (['rapid', 'blitz', 'bullet', 'daily'] as TimeClass[])
+    .filter((c) => ratings[c]?.length)
+    .map((c) => [c, ratings[c]![ratings[c]!.length - 1].rating] as const);
 
   app.innerHTML = `<div class="page wide">
     <div class="page-head">
@@ -101,7 +103,13 @@ async function render() {
     <div class="kpis">
       <div class="card panel kpi"><div class="big-num num">${list.length.toLocaleString()}</div><div class="label">Games</div></div>
       <div class="card panel kpi"><div class="big-num num">${pct(r.overall.win, r.overall.games).toFixed(0)}%</div><div class="label">Win rate · ${pct(r.overall.draw, r.overall.games).toFixed(0)}% draws</div></div>
-      <div class="card panel kpi"><div class="big-num num">${latest.length ? latest.map(([c, v]) => `<span style="color:${TC_COLOR[c]}" title="${TC_LABEL[c]}">${v}</span>`).join('<span class="muted"> · </span>') : '—'}</div><div class="label">Current rating</div></div>
+      <div class="card panel kpi"><div class="label kpi-top">Current rating</div>${
+        latest.length
+          ? `<div class="ratings-now">${latest
+              .map(([c, v]) => `<div><span class="rn-label"><i style="background:${TC_COLOR[c]}"></i>${TC_LABEL[c]}</span><b class="num">${v}</b></div>`)
+              .join('')}</div>`
+          : '<div class="big-num">—</div>'
+      }</div>
     </div>
 
     <div class="stats-grid" style="margin-top:12px">
@@ -188,14 +196,18 @@ async function render() {
 
   const cr = document.getElementById('c-rating');
   if (cr) {
+    const daily = (Object.entries(ratings) as [TimeClass, { t: number; rating: number }[]][]).map(([c, s]) => [c, dailyRatings(s)] as const);
+    const times = daily.flatMap(([, s]) => s.map((p) => p.t));
+    const span = Math.max(...times) - Math.min(...times);
     lineChart(
       cr,
-      (Object.entries(ratings) as [TimeClass, { t: number; rating: number }[]][]).map(([c, s]) => ({
+      daily.map(([c, s]) => ({
         label: TC_LABEL[c],
         color: TC_COLOR[c],
         points: s.map((p) => ({ t: p.t, v: p.rating })),
       })),
-      { height: 220 },
+      // A break of more than a week (or 8% of the range) starts a new line instead of a long bridge.
+      { height: 220, maxGap: Math.max(7 * 86400e3, span * 0.08) },
     );
   }
   const ca = document.getElementById('c-acc');

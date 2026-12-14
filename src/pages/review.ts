@@ -1,6 +1,5 @@
 import '@fontsource-variable/inter';
 import 'chessground/assets/chessground.base.css';
-import 'chessground/assets/chessground.cburnett.css';
 import './styles/base.css';
 import './review.css';
 import { Chessground } from 'chessground';
@@ -26,7 +25,8 @@ import { clockData, formatClock, isTimeTrouble, keyMoments } from '../shared/mom
 import { getPendingGame, getSettings, putPendingGame, watchGameInProgress } from '../shared/storage';
 import type { Classification, Color, GameRecord, MoveReview, PositionEval, Settings } from '../shared/types';
 import { blockedHtml, renderTopbar } from './lib/chrome-ui';
-import { applyBoardTheme } from './lib/themes';
+import { initBoardLook } from './lib/board-look';
+import { Sounds, soundForSan } from './lib/sound';
 
 /* ============================== State ============================== */
 
@@ -77,14 +77,20 @@ const fenEvals = new Map<string, PositionEval>();
 const varResults = new Map<number, ClassifyResult>();
 let quick: QuickEval | null = null;
 let checking = -1;
+let sounds: Sounds | null = null;
 
 /* ============================== Boot ============================== */
 
 renderTopbar('review');
+initBoardLook((next) => {
+  if (!settings) return;
+  settings = { ...settings, ...next };
+  sounds?.setEnabled(settings.sounds);
+});
 
 void (async () => {
   settings = await getSettings();
-  applyBoardTheme(settings.boardTheme);
+  sounds = new Sounds(settings.sounds);
   // Fair play: never run while a game is being played in any Chess.com tab.
   watchGameInProgress((playing) => {
     if (playing) {
@@ -194,6 +200,7 @@ async function analyze() {
   const budget = BUDGETS[settings.depth];
   reviewLabel = budget.label;
   renderOverview();
+  update();
   try {
     const created = await createPool();
     if (token !== runToken) return created.pool.terminate();
@@ -215,6 +222,7 @@ async function analyze() {
     analysisError = e instanceof Error ? e.message : String(e);
     stopEngine();
     renderOverview();
+    update();
     return;
   }
   syncFromAnalysis();
@@ -289,11 +297,10 @@ function mount() {
       <div class="player" id="p-top"></div>
       <div class="board-row">
         <div class="evalbar" id="evalbar"><div class="fill"></div><span class="label"></span></div>
-        <div class="board-wrap" id="board-wrap"><div id="board" class="board"></div><div class="badge" id="badge"></div><div class="promo cg-wrap" id="promo" hidden></div></div>
+        <div class="board-wrap" id="board-wrap"><div id="board" class="board"></div><div class="badge" id="badge"></div><div class="promo cg-wrap" id="promo" hidden></div>
+          <div class="board-loading" id="board-loading" hidden><i class="bl-bar" id="board-loading-bar"></i><span class="bl-pill"><span class="spinner"></span><span id="board-loading-text">Analyzing</span></span></div></div>
       </div>
       <div class="player" id="p-bottom"></div>
-      <div class="chart graph" id="graph"></div>
-      ${clocks ? '<div class="chart clockchart" id="clockchart"></div>' : ''}
     </section>
     <aside class="side card">
       <div class="side-head">
@@ -303,6 +310,16 @@ function mount() {
         </div>
         <span class="refining" id="refining" hidden><span class="dot"></span>Refining…</span>
         <span class="muted small head-meta">${escapeHtml([tc, formatDate(game.endedAt)].filter(Boolean).join(' · '))}</span>
+      </div>
+      <div class="charts">
+        <div class="chart-head"><span>Evaluation</span></div>
+        <div class="chart graph" id="graph"></div>
+        ${
+          clocks
+            ? `<div class="chart-head"><span>Time per move</span><span class="legend-mini"><i class="lw"></i>White<i class="lb"></i>Black<i class="lt"></i>Under 30 s</span></div>
+        <div class="chart clockchart" id="clockchart"></div>`
+            : ''
+        }
       </div>
       <div class="tab-body" id="tab-overview">
         <div class="section" id="summary"></div>
@@ -328,9 +345,10 @@ function mount() {
     fen: fens[0],
     orientation,
     coordinates: true,
-    animation: { enabled: true, duration: 180 },
+    animation: { enabled: true, duration: 220 },
     movable: { free: false, showDests: true, events: { after: (orig, dest) => onBoardMove(orig, dest) } },
-    draggable: { enabled: true, showGhost: true },
+    // No ghost piece: the origin square is highlighted instead (a ghost could stay behind after a drop).
+    draggable: { enabled: true, showGhost: false },
     premovable: { enabled: false },
     selectable: { enabled: true },
     highlight: { lastMove: true, check: true },
@@ -366,6 +384,15 @@ function mount() {
   });
   setupChart('graph');
   if (clocks) setupChart('clockchart');
+  // While moves are locked, a press on the board says why nothing moves.
+  let nudgeTimer = 0;
+  document.getElementById('board-wrap')!.addEventListener('pointerdown', () => {
+    if (!boardLocked()) return;
+    const el = document.getElementById('board-loading')!;
+    el.classList.add('nudge');
+    clearTimeout(nudgeTimer);
+    nudgeTimer = window.setTimeout(() => el.classList.remove('nudge'), 2200);
+  });
 
   addEventListener('resize', layout);
   addEventListener('keydown', onKey);
@@ -418,17 +445,31 @@ function flip() {
   update();
 }
 
-const GRAPH_H = 72;
-const CLOCK_H = 44;
+const GRAPH_H = 64;
+const CLOCK_H = 40;
+/** Stacked layout (side panel under the board) below this width. */
+const STACK_W = 960;
 
+/** Sizes the board to fill the window next to the side panel (or above it on narrow windows). */
 function layout() {
-  const stage = app.querySelector<HTMLElement>('.stage');
-  if (!stage) return;
-  const reservedH = 56 + 40 + 2 * 40 + GRAPH_H + 12 + (clocks ? CLOCK_H + 8 : 0) + 12;
-  const availH = innerHeight - reservedH;
-  const availW = stage.clientWidth - 34;
-  const size = Math.max(288, Math.floor(Math.min(availH, availW, 860) / 8) * 8);
+  if (!app.querySelector('.review')) return;
+  const W = innerWidth;
+  const pad = W < 1200 ? 16 : 24;
+  const evalW = 36; // eval bar + gap
+  const playersH = 2 * 40;
+  let size: number;
+  if (W < STACK_W) {
+    size = Math.min(W - 2 * pad - evalW, 720);
+  } else {
+    const side = W >= 1700 ? 420 : W >= 1280 ? 380 : 340;
+    document.documentElement.style.setProperty('--side', `${side}px`);
+    const availW = W - 2 * pad - 20 - side - evalW;
+    const availH = innerHeight - 57 - 2 * pad + 8 - playersH;
+    size = Math.min(availW, availH, 1040);
+  }
+  size = Math.max(288, Math.floor(size / 8) * 8);
   document.documentElement.style.setProperty('--board', `${size}px`);
+  document.documentElement.style.setProperty('--pad', `${pad}px`);
   cg?.redrawAll();
   update();
   renderGraph();
@@ -537,10 +578,20 @@ function renderOverview() {
   }`;
 }
 
+/** Moves can't be played on the board until the first pass has evaluated every position. */
+function boardLocked(): boolean {
+  return !quickDone && !analysisError;
+}
+
 function renderProgress(evaluated: number) {
+  const n = fens.length;
+  const frac = Math.min(1, evaluated / n);
+  const text = document.getElementById('board-loading-text');
+  if (text) text.textContent = `Moves unlock after the first pass · ${Math.round(frac * 100)}%`;
+  const bar = document.getElementById('board-loading-bar');
+  if (bar) bar.style.transform = `scaleX(${frac})`;
   const count = document.getElementById('prog-count');
   if (!count) return;
-  const n = fens.length;
   count.textContent = `${Math.min(evaluated, n)} / ${n}`;
   (document.getElementById('prog-bar') as HTMLElement).style.transform = `scaleX(${Math.min(1, evaluated / n)})`;
 }
@@ -755,6 +806,7 @@ function update() {
   }
   const chess = new Chess(fen);
   const turn: Color = chess.turn() === 'w' ? 'white' : 'black';
+  const locked = boardLocked();
 
   const custom = new Map<Key, string>();
   if (last && cls) {
@@ -767,8 +819,11 @@ function update() {
     check: chess.inCheck() ? turn : false,
     lastMove: last ? [last.from, last.to] : undefined,
     highlight: { lastMove: !cls, check: true, custom },
-    movable: { color: turn, dests: legalDests(fen) as Map<Key, Key[]> },
+    movable: { color: locked ? undefined : turn, dests: locked ? new Map() : (legalDests(fen) as Map<Key, Key[]>) },
   });
+  if (locked) cg.selectSquare(null);
+  const loading = document.getElementById('board-loading');
+  if (loading) loading.hidden = !locked;
 
   const shapes: DrawShape[] = [];
   if (last && cls && pre?.best && !NO_ARROW.includes(cls) && pre.best !== last.uci) {
@@ -923,7 +978,7 @@ function renderClockChart() {
     <rect width="${W}" height="${H}" fill="#1b1b24"/>
     <line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#fff" stroke-opacity="0.08"/>
     ${bars}${cursorLines(H)}
-  </svg><span class="chart-label">Time per move</span><div class="chart-tip"></div>`;
+  </svg><div class="chart-tip"></div>`;
   updateChartCursors();
 }
 
@@ -975,10 +1030,33 @@ function go(ply: number, showMoves = true) {
 
 function setCursor(c: Cursor, showMoves = true) {
   hidePromo();
+  cg?.selectSquare(null);
+  const prev = cursor;
   cursor = c;
   current = isMain(c) ? c.main : tree.root(c);
   if (showMoves && tab !== 'moves') setTab('moves');
   update();
+  playMoveSound(prev, c);
+}
+
+const sameCursor = (a: Cursor, b: Cursor) => (isMain(a) && isMain(b) ? a.main === b.main : !isMain(a) && !isMain(b) && a.node === b.node);
+
+/** SAN of the move that led to a position, if any. */
+function sanAt(c: Cursor): string | undefined {
+  if (!isMain(c)) return tree.nodes.get(c.node)?.san;
+  return c.main > 0 ? plies[c.main - 1].san : undefined;
+}
+
+/** Stepping forward or jumping plays the move arrived at; stepping back plays the move taken back. */
+function playMoveSound(prev: Cursor, next: Cursor) {
+  if (!sounds?.enabled || sameCursor(prev, next)) return;
+  const back = sameCursor(tree.prev(prev), next);
+  const san = back ? sanAt(prev) : sanAt(next);
+  if (!san) return;
+  sounds.play(soundForSan(san));
+  if (back) return;
+  const gameEnd = isMain(next) ? next.main === plies.length && game.result !== '*' : new Chess(tree.fen(next)).isGameOver();
+  if (gameEnd) sounds.play('end', 180);
 }
 
 function backToGame() {

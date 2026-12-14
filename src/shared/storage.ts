@@ -5,6 +5,8 @@ export const DEFAULT_SETTINGS: Settings = {
   exploreEval: true,
   depth: 'normal',
   boardTheme: 'slate',
+  pieceSet: 'cburnett',
+  sounds: true,
 };
 
 export async function getSettings(): Promise<Settings> {

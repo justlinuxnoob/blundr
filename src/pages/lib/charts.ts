@@ -1,4 +1,5 @@
 import { escapeHtml } from '../../shared/format';
+import { splitAtGaps } from '../../shared/stats';
 
 export interface Series {
   label: string;
@@ -26,7 +27,14 @@ const fmtDate = (t: number, span: number) =>
 export function lineChart(
   el: HTMLElement,
   series: Series[],
-  opts: { height?: number; yFormat?: (v: number) => string; yMin?: number; yMax?: number } = {},
+  opts: {
+    height?: number;
+    yFormat?: (v: number) => string;
+    yMin?: number;
+    yMax?: number;
+    /** Lines break where neighbors are further apart than this (ms), instead of bridging the gap. */
+    maxGap?: number;
+  } = {},
 ) {
   const draw = () => {
     const W = el.clientWidth || 600;
@@ -67,8 +75,18 @@ export function lineChart(
       .map((s) => {
         const pts = [...s.points].sort((a, b) => a.t - b.t);
         if (s.dots) return pts.map((p) => `<circle cx="${x(p.t)}" cy="${y(p.v)}" r="2.5" fill="${s.color}" fill-opacity="0.55"/>`).join('');
-        const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
-        return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width ?? 1.75}" stroke-linejoin="round" stroke-linecap="round"/>`;
+        // Each run of points is its own line; a lone point (one game, or one day between gaps) is a dot.
+        return splitAtGaps(pts, opts.maxGap ?? Infinity)
+          .map((seg) => {
+            const dots = seg.length === 1 || seg.length <= 24;
+            const circles = dots
+              ? seg.map((p) => `<circle cx="${x(p.t).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${seg.length === 1 ? 3.5 : 2.25}" fill="${s.color}"/>`).join('')
+              : '';
+            if (seg.length === 1) return circles;
+            const d = seg.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+            return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width ?? 1.75}" stroke-linejoin="round" stroke-linecap="round"/>${circles}`;
+          })
+          .join('');
       })
       .join('');
     el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${grid}${xl}${body}

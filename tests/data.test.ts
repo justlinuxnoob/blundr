@@ -1,20 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { entryFromRecord, openingFamily, openingNameFromUrl, timeClassOf } from '../src/shared/game-meta';
+import { cleanOpeningName, entryFromRecord, openingFamily, openingNameFromUrl, timeClassOf } from '../src/shared/game-meta';
 import { phaseOf } from '../src/shared/phases';
-import { analyzedStats, openingsTable, ratingSeries, rollingAverage, userGames, wdl } from '../src/shared/stats';
+import { analyzedStats, dailyRatings, openingsTable, ratingSeries, rollingAverage, splitAtGaps, userGames, wdl } from '../src/shared/stats';
+import { soundForSan } from '../src/pages/lib/sound';
 import { game, summary } from './fixtures';
 
 describe('game metadata', () => {
   it('reads opening names from chess.com ECOUrl', () => {
     expect(openingNameFromUrl('https://www.chess.com/openings/Sicilian-Defense-Old-Sicilian-3.Nc3')).toBe('Sicilian Defense Old Sicilian');
     expect(openingNameFromUrl('https://www.chess.com/openings/Queens-Pawn-Opening-Accelerated-London-System-2...Bf5')).toBe(
-      'Queens Pawn Opening Accelerated London System',
+      "Queen's Pawn Opening Accelerated London System",
     );
     expect(openingNameFromUrl(undefined)).toBeUndefined();
+    expect(openingNameFromUrl('https://www.chess.com/openings/Undefined')).toBeUndefined();
+  });
+  it('puts back apostrophes and hyphens that URL slugs drop', () => {
+    expect(cleanOpeningName('Queens Pawn Opening')).toBe("Queen's Pawn Opening");
+    expect(cleanOpeningName('Kings Pawn Opening')).toBe("King's Pawn Opening");
+    expect(cleanOpeningName('Kings Indian Defense')).toBe("King's Indian Defense");
+    expect(cleanOpeningName('Queens Gambit Declined')).toBe("Queen's Gambit Declined");
+    expect(cleanOpeningName('Bishops Opening')).toBe("Bishop's Opening");
+    expect(cleanOpeningName('Alekhines Defense')).toBe("Alekhine's Defense");
+    expect(cleanOpeningName('Caro Kann Defense')).toBe('Caro-Kann Defense');
+    expect(cleanOpeningName('Nimzowitsch Larsen Attack')).toBe('Nimzowitsch-Larsen Attack');
+    expect(cleanOpeningName("King's Gambit")).toBe("King's Gambit");
+    expect(cleanOpeningName('Three Knights Opening')).toBe('Three Knights Opening');
+    expect(cleanOpeningName('Undefined')).toBeUndefined();
   });
   it('groups openings into families', () => {
     expect(openingFamily('Sicilian Defense Old Sicilian')).toBe('Sicilian Defense');
-    expect(openingFamily('Queens Pawn Opening Accelerated London System')).toBe('Queens Pawn Opening');
+    expect(openingFamily('Queens Pawn Opening Accelerated London System')).toBe("Queen's Pawn Opening");
     expect(openingFamily('Italian Game Two Knights Defense')).toBe('Italian Game');
     expect(openingFamily('Ruy Lopez')).toBe('Ruy Lopez');
   });
@@ -92,6 +107,25 @@ describe('stats on a known set', () => {
     expect(s.rapid).toHaveLength(1);
   });
 
+  it('keeps one rating per day, the last one', () => {
+    const day = (d: number, h: number) => new Date(2026, 11, d, h).getTime();
+    const pts = [
+      { t: day(8, 10), rating: 316 },
+      { t: day(8, 11), rating: 351 },
+      { t: day(8, 12), rating: 385 },
+      { t: day(9, 9), rating: 415 },
+      { t: day(9, 20), rating: 361 },
+    ];
+    expect(dailyRatings(pts).map((p) => p.rating)).toEqual([385, 361]);
+  });
+
+  it('splits a series at gaps', () => {
+    const d = 86400e3;
+    const segs = splitAtGaps([{ t: 0 }, { t: d }, { t: 2 * d }, { t: 20 * d }, { t: 40 * d }, { t: 41 * d }], 7 * d);
+    expect(segs.map((s) => s.length)).toEqual([3, 1, 2]);
+    expect(splitAtGaps([], d)).toEqual([]);
+  });
+
   it('summarizes analyzed games for the user only', () => {
     const analyzed = [
       { ...set[0], analyzed: true, summary: { white: summary({ accuracy: 90, blunders: 1, blundersByPhase: { opening: 0, middlegame: 1, endgame: 0 }, blundersWithClock: 1, timeTroubleBlunders: 1 }), black: summary({ blunders: 9 }) } },
@@ -109,5 +143,18 @@ describe('stats on a known set', () => {
 
   it('smooths with a rolling average', () => {
     expect(rollingAverage([{ t: 1, value: 10 }, { t: 2, value: 20 }, { t: 3, value: 30 }], 2).map((p) => p.value)).toEqual([10, 15, 25]);
+  });
+});
+
+describe('board sounds', () => {
+  it('picks the sound from the move', () => {
+    expect(soundForSan('e4')).toBe('move');
+    expect(soundForSan('exd5')).toBe('capture');
+    expect(soundForSan('O-O')).toBe('castle');
+    expect(soundForSan('O-O-O')).toBe('castle');
+    expect(soundForSan('Qh7+')).toBe('check');
+    expect(soundForSan('Qxf7#')).toBe('check');
+    expect(soundForSan('e8=Q')).toBe('promote');
+    expect(soundForSan('bxa8=N')).toBe('promote');
   });
 });

@@ -92,6 +92,7 @@ export interface SavedReview extends GameRecord {
 
 export type DepthSetting = 'normal' | 'deep';
 export type BoardTheme = 'slate' | 'walnut' | 'sage';
+export type PieceSet = 'cburnett' | 'merida' | 'mpchess';
 
 export interface Settings {
   autoPopup: boolean;
@@ -99,6 +100,9 @@ export interface Settings {
   exploreEval: boolean;
   depth: DepthSetting;
   boardTheme: BoardTheme;
+  pieceSet: PieceSet;
+  /** Move sounds on the review board. */
+  sounds: boolean;
 }
 
 /** What the content script knows about the current Chess.com tab. */

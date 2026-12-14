@@ -1,3 +1,4 @@
+import { cleanOpeningName } from './game-meta';
 import { isTimeTrouble } from './moments';
 import { phaseOf } from './phases';
 import type { Color, ColorSummary, GameEntry, Phase, SavedReview, TimeClass } from './types';
@@ -94,6 +95,31 @@ export function ratingSeries(games: GameEntry[]): Partial<Record<TimeClass, { t:
   return out;
 }
 
+/** One point per day: the rating after that day's last game (local time), like chess.com's graph. */
+export function dailyRatings(points: { t: number; rating: number }[]): { t: number; rating: number }[] {
+  const out: { t: number; rating: number }[] = [];
+  let lastDay = '';
+  for (const p of [...points].sort((a, b) => a.t - b.t)) {
+    const d = new Date(p.t);
+    const day = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    if (day === lastDay) out[out.length - 1] = p;
+    else out.push(p);
+    lastDay = day;
+  }
+  return out;
+}
+
+/** Splits a time series wherever two neighbors are more than `maxGap` ms apart. */
+export function splitAtGaps<T extends { t: number }>(points: T[], maxGap: number): T[][] {
+  const out: T[][] = [];
+  for (const p of [...points].sort((a, b) => a.t - b.t)) {
+    const seg = out[out.length - 1];
+    if (seg && p.t - seg[seg.length - 1].t <= maxGap) seg.push(p);
+    else out.push([p]);
+  }
+  return out;
+}
+
 /* ------------------------------ Openings ------------------------------ */
 
 export interface OpeningRow extends Wdl {
@@ -108,7 +134,7 @@ export interface OpeningRow extends Wdl {
 export function openingsTable(games: GameEntry[], minGames = 3): OpeningRow[] {
   const map = new Map<string, Wdl>();
   for (const g of games) {
-    const name = g.openingFamily ?? g.opening?.split(':')[0];
+    const name = cleanOpeningName(g.openingFamily ?? g.opening?.split(':')[0]);
     if (!name) continue;
     const row = map.get(name) ?? emptyWdl();
     row.games++;

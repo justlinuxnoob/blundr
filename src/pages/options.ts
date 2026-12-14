@@ -4,12 +4,13 @@ import './page.css';
 import { BUDGETS } from '../engine/engine';
 import { clearAll, countGames } from '../shared/db';
 import { clearPendingGames, getSettings, saveSettings } from '../shared/storage';
-import type { BoardTheme, DepthSetting, Settings } from '../shared/types';
+import type { BoardTheme, DepthSetting, PieceSet, Settings } from '../shared/types';
 import { confirmDialog, renderTopbar, toast } from './lib/chrome-ui';
-import { BOARD_THEMES, boardSvg } from './lib/themes';
+import { BOARD_THEMES, PIECE_SETS, boardSvg, initBoardLook, pieceUrl } from './lib/board-look';
 
 const app = document.getElementById('app')!;
 renderTopbar('settings');
+initBoardLook();
 
 const DEPTH_INFO: Record<DepthSetting, string> = {
   normal: 'Recommended',
@@ -47,6 +48,11 @@ async function render() {
         </div>
       </div>
 
+      <div class="section">
+        <div><h3>Sounds</h3><p>Play move, capture and check sounds on the review board.</p></div>
+        <label class="switch"><input type="checkbox" id="sounds" ${settings.sounds ? 'checked' : ''}><span class="track"></span></label>
+      </div>
+
       <div class="section stack">
         <div><h3>Board theme</h3><p>Used on the review board.</p></div>
         <div class="themes">
@@ -56,6 +62,30 @@ async function render() {
               return `<button class="theme ${settings.boardTheme === t ? 'on' : ''}" data-theme="${t}">
                 <div class="sw" style='background-image:${boardSvg(th.light, th.dark)};background-size:50% 100%'></div>
                 <div class="tl"><span>${th.label}</span><span class="check"></span></div></button>`;
+            })
+            .join('')}
+        </div>
+      </div>
+
+      <div class="section stack">
+        <div><h3>Piece set</h3></div>
+        <div class="themes">
+          ${(Object.keys(PIECE_SETS) as PieceSet[])
+            .map((p) => {
+              const th = BOARD_THEMES[settings.boardTheme] ?? BOARD_THEMES.slate;
+              const pieces = (
+                [
+                  ['white', 'king'],
+                  ['white', 'queen'],
+                  ['black', 'knight'],
+                  ['black', 'bishop'],
+                ] as const
+              )
+                .map(([c, r]) => `<img src="${pieceUrl(p, c, r)}" alt="" draggable="false">`)
+                .join('');
+              return `<button class="theme pieceset ${settings.pieceSet === p ? 'on' : ''}" data-pieces="${p}">
+                <div class="sw" style='background-image:${boardSvg(th.light, th.dark)};background-size:50% 100%'>${pieces}</div>
+                <div class="tl"><span>${PIECE_SETS[p].label}</span><span class="check"></span></div></button>`;
             })
             .join('')}
         </div>
@@ -72,6 +102,10 @@ async function render() {
     await saveSettings({ autoPopup: (e.target as HTMLInputElement).checked });
     toast('Saved');
   });
+  document.getElementById('sounds')!.addEventListener('change', async (e) => {
+    await saveSettings({ sounds: (e.target as HTMLInputElement).checked });
+    toast('Saved');
+  });
   document.getElementById('exploreEval')!.addEventListener('change', async (e) => {
     await saveSettings({ exploreEval: (e.target as HTMLInputElement).checked });
     toast('Saved');
@@ -86,6 +120,13 @@ async function render() {
   app.querySelectorAll<HTMLElement>('[data-theme]').forEach((b) =>
     b.addEventListener('click', async () => {
       await saveSettings({ boardTheme: b.dataset.theme as BoardTheme });
+      await render();
+      toast('Saved');
+    }),
+  );
+  app.querySelectorAll<HTMLElement>('[data-pieces]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      await saveSettings({ pieceSet: b.dataset.pieces as PieceSet });
       await render();
       toast('Saved');
     }),
