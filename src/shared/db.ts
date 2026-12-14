@@ -1,6 +1,6 @@
 import type { SavedReview } from './types';
 
-const DB_NAME = 'afterboard';
+const DB_NAME = 'blundr';
 const DB_VERSION = 1;
 const STORE = 'reviews';
 

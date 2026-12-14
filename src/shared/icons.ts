@@ -1,6 +1,8 @@
 import type { Classification } from './types';
 
 export const CLASS_COLOR: Record<Classification, string> = {
+  brilliant: '#1BACA6',
+  great: '#5C8BB0',
   book: '#B39A7C',
   best: '#26C281',
   excellent: '#5DBB63',
@@ -15,7 +17,10 @@ const glyphText = (t: string, size = 11) =>
 
 const GLYPH: Record<Classification, string> = {
   best: '<path d="M10 4.2l1.75 3.55 3.92.57-2.84 2.77.67 3.9L10 13.15 6.5 15l.67-3.9-2.84-2.77 3.92-.57z" fill="#fff"/>',
-  excellent: glyphText('!', 12),
+  brilliant: glyphText('!!', 10),
+  great: glyphText('!', 12),
+  excellent:
+    '<path d="M5.3 9.2h2.1v6H5.3zM8.4 15.2V9.4l2.3-4.1c.9 0 1.6.8 1.4 1.7l-.4 1.8h2.8c.9 0 1.5.8 1.3 1.6l-.9 3.6c-.2.7-.8 1.2-1.5 1.2z" fill="#fff"/>',
   good: '<path d="M6.2 10.4l2.5 2.5 5.1-5.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   inaccuracy: glyphText('?!', 10),
   mistake: glyphText('?', 12),
@@ -50,6 +55,6 @@ export const ICON = {
 
 /** Inline logo mark, matches assets/logo.svg. */
 export function logoMark(size = 22): string {
-  const id = `ab${Math.random().toString(36).slice(2, 7)}`;
-  return `<svg width="${size}" height="${size}" viewBox="0 0 128 128" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A193FF"/><stop offset="1" stop-color="#6650EE"/></linearGradient></defs><rect width="128" height="128" rx="30" fill="url(#${id})"/><path d="M28 96 L50 60 L62 74 L84 30 L100 96" fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const id = `bl${Math.random().toString(36).slice(2, 7)}`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 128 128" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF6B66"/><stop offset="1" stop-color="#D7263D"/></linearGradient></defs><rect width="128" height="128" rx="30" fill="url(#${id})"/><g fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"><path d="M30 46 a14 14 0 1 1 20 12.6 c-4 2 -6 5 -6 10"/><path d="M70 46 a14 14 0 1 1 20 12.6 c-4 2 -6 5 -6 10"/></g><circle cx="44" cy="90" r="7.5" fill="#fff"/><circle cx="84" cy="90" r="7.5" fill="#fff"/></svg>`;
 }

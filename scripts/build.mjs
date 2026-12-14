@@ -27,7 +27,7 @@ for (const [name, entry] of [
       lib: {
         entry: resolve(root, entry),
         formats: ['iife'],
-        name: `afterboard_${name}`,
+        name: `blundr_${name}`,
         fileName: () => `${name}.js`,
       },
     },

@@ -9,7 +9,7 @@
   top: 16px;
   right: 16px;
   width: 344px;
-  font-family: 'Afterboard Inter', 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: 'Blundr Inter', 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-feature-settings: 'cv11', 'ss01';
   -webkit-font-smoothing: antialiased;
   color: #ededf2;
@@ -124,13 +124,13 @@
   font-weight: 600;
   letter-spacing: -0.01em;
   color: #fff;
-  background: linear-gradient(180deg, #9384fa, #7a68f3);
+  background: linear-gradient(180deg, #f0565b, #d93a3f);
   border: 0;
   border-radius: 10px;
   cursor: pointer;
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.25) inset,
-    0 6px 16px -6px rgba(122, 104, 243, 0.7);
+    0 6px 16px -6px rgba(217, 58, 63, 0.6);
   transition: transform 120ms, filter 120ms;
 }
 .btn:hover {
@@ -159,7 +159,7 @@
   display: block;
   height: 100%;
   width: 100%;
-  background: linear-gradient(90deg, #7a68f3, #a193ff);
+  background: linear-gradient(90deg, #d93a3f, #ff6b66);
   transform-origin: left;
   animation: drain linear forwards;
 }

@@ -21,7 +21,7 @@ async function activeTabState(): Promise<PageState> {
 
 function shell(inner: string, links = true) {
   app.innerHTML = `<div class="wrap">
-    <div class="head">${logoMark(22)}<span>Afterboard</span><span class="sub">Local</span></div>
+    <div class="head">${logoMark(22)}<span>Blundr</span></div>
     ${inner}
     ${
       links
@@ -54,7 +54,6 @@ function waiting() {
     `<div class="panel wait">
       <div class="ic">${ICON.clock}</div>
       <h2>Finish your game first</h2>
-      <p>Afterboard stays off while a game is in progress.</p>
     </div>`,
     false,
   );

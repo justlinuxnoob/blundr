@@ -55,7 +55,7 @@ function render() {
   );
 
   const head = `<div class="page-head">
-    <div><h1>My games</h1><p>${all.length ? `${all.length} reviewed game${all.length === 1 ? '' : 's'}, stored on this device` : 'Reviewed games are saved here, on this device'}</p></div>
+    <div><h1>My games</h1><p>${all.length ? `${all.length} reviewed game${all.length === 1 ? '' : 's'}` : ''}</p></div>
     ${all.length ? `<label class="search">${ICON.search}<input id="q" placeholder="Search players or openings" value="${escapeHtml(query)}"></label>` : ''}
   </div>`;
 

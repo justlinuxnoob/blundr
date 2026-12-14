@@ -11,7 +11,7 @@ function loadFont() {
   if (fontLoaded) return;
   fontLoaded = true;
   try {
-    const face = new FontFace('Afterboard Inter', `url(${chrome.runtime.getURL('fonts/inter.woff2')})`, {
+    const face = new FontFace('Blundr Inter', `url(${chrome.runtime.getURL('fonts/inter.woff2')})`, {
       weight: '100 900',
     });
     face.load().then((f) => document.fonts.add(f)).catch(() => {});
@@ -43,25 +43,23 @@ export function showToast(game: GameRecord, onReview: () => void) {
   hideToast();
   loadFont();
 
-  const host = document.createElement('afterboard-toast');
+  const host = document.createElement('blundr-toast');
   host.style.cssText = 'all: initial; position: fixed; top: 0; right: 0; z-index: 2147483647;';
   const root = host.attachShadow({ mode: 'open' });
   const outcome = outcomeFor(game.result, game.userColor);
 
   root.innerHTML = `
     <style>${css}</style>
-    <div class="card" role="dialog" aria-label="Afterboard game review">
+    <div class="card" role="dialog" aria-label="Blundr game review">
       <div class="head">
         ${logoMark(20)}
-        <span class="brand">Afterboard</span>
-        <span class="brand-sub">Game finished</span>
+        <span class="brand">Blundr</span>
         <button class="close" aria-label="Close">${ICON.close}</button>
       </div>
       <div class="body">
         <div class="result"><span class="dot ${outcome}"></span><span class="headline">${escapeHtml(resultHeadline(game))}</span></div>
         <div class="meta">${metaHtml(game)}</div>
         <button class="btn review">Review game ${ICON.arrowRight}</button>
-        <div class="note">Analyzed privately on your device</div>
       </div>
       <div class="timer"><i style="animation-duration:${AUTO_HIDE_MS}ms"></i></div>
     </div>`;

@@ -7,13 +7,12 @@ export function renderTopbar(active: Page): HTMLElement {
   const el = document.createElement('header');
   el.className = 'topbar';
   el.innerHTML = `
-    <a class="brand" href="games.html">${logoMark(24)}<span>Afterboard</span></a>
+    <a class="brand" href="games.html">${logoMark(24)}<span>Blundr</span></a>
     <nav>
       <a href="games.html" class="${active === 'games' ? 'active' : ''}">${ICON.games}My games</a>
       <a href="options.html" class="${active === 'settings' ? 'active' : ''}">${ICON.settings}Settings</a>
     </nav>
-    <div class="spacer"></div>
-    <span class="local-badge">Runs locally</span>`;
+    <div class="spacer"></div>`;
   document.body.prepend(el);
   return el;
 }
@@ -22,7 +21,7 @@ export function blockedHtml(): string {
   return `<div class="blocked"><div class="inner">
     <div class="lock"><svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2 1.4"/></svg></div>
     <h1>Finish your game first</h1>
-    <p>A game is in progress on Chess.com. Afterboard stays off until it's over, so you always play fair. This page will continue on its own.</p>
+    <p>This page opens again when your game ends.</p>
   </div></div>`;
 }
 
