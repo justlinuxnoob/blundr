@@ -8,11 +8,11 @@ import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { DrawShape } from 'chessground/draw';
 import { Chess } from 'chess.js';
-import { Engine, DEPTHS } from '../engine/engine';
-import { terminalEval, toPositionEval } from '../shared/evaluate';
+import { GameAnalysis } from '../engine/analyzer';
+import { BUDGETS, ENGINE_URL, Engine } from '../engine/engine';
+import { EnginePool, defaultWorkerCount } from '../engine/pool';
 import { CLASS_LABEL, CLASSIFICATIONS, emptyCounts, formatEval, gameAccuracy, moveAccuracy } from '../shared/analysis';
 import { enrichFromApi } from '../shared/chesscom';
-import { classifyMove } from '../shared/classify';
 import { getReview, putReview } from '../shared/db';
 import { escapeHtml, formatDate, formatTimeControl, outcomeFor } from '../shared/format';
 import { CLASS_COLOR, ICON, classIcon } from '../shared/icons';
@@ -54,14 +54,15 @@ let current = 0;
 let orientation: Color = 'white';
 let tab: Tab = 'overview';
 let cg: Api | undefined;
-let engine: Engine | null = null;
+let pool: EnginePool | null = null;
+let analysis: GameAnalysis | null = null;
 let runToken = 0;
 let done = false;
+let quickDone = false;
 let started = false;
 let blocked = false;
 let analysisError: string | null = null;
-let analyzeStart = 0;
-let reviewDepth: number = DEPTHS.normal.depth;
+let reviewLabel = 'Normal';
 
 /* ============================== Boot ============================== */
 
@@ -87,8 +88,10 @@ void (async () => {
 
 function stopEngine() {
   runToken++;
-  engine?.terminate();
-  engine = null;
+  analysis?.cancel();
+  analysis = null;
+  pool?.terminate();
+  pool = null;
 }
 
 function showMessage(title: string, body: string) {
@@ -106,8 +109,9 @@ async function start() {
     evals = saved.positions;
     moves = saved.moves;
     opening = saved.opening ?? opening;
-    reviewDepth = saved.depth;
+    reviewLabel = saved.budget ?? `depth ${saved.depth}`;
     done = true;
+    quickDone = true;
     mount();
     return;
   }
@@ -165,30 +169,49 @@ function loadGame(rec: GameRecord): boolean {
 
 /* ============================== Analysis ============================== */
 
-async function analyze() {
-  const token = ++runToken;
-  done = false;
-  analysisError = null;
-  analyzeStart = performance.now();
-  reviewDepth = DEPTHS[settings.depth].depth;
-  renderOverview();
-  const { depth, ms } = DEPTHS[settings.depth];
+/** Engines for this machine: cores - 1 workers (fewer on low-memory devices). */
+async function createPool(): Promise<{ pool: EnginePool; build: string }> {
+  const { analysisWorkers } = await chrome.storage.local.get('analysisWorkers');
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const size =
+    typeof analysisWorkers === 'number' && analysisWorkers > 0
+      ? Math.min(8, Math.floor(analysisWorkers))
+      : defaultWorkerCount(nav.hardwareConcurrency, nav.deviceMemory);
+  const p = new EnginePool(() => new Engine(chrome.runtime.getURL(ENGINE_URL)), size);
   try {
-    engine = new Engine(chrome.runtime.getURL('engine/stockfish-19-lite-single.js'));
-    await engine.init();
-    await engine.newGame();
-    for (let i = 0; i < fens.length; i++) {
-      if (token !== runToken) return;
-      let ev = terminalEval(fens[i]);
-      if (!ev) {
-        const r = await engine.analyze(fens[i], depth, ms);
-        if (token !== runToken) return;
-        ev = toPositionEval(fens[i], r);
-      }
-      evals[i] = ev;
-      if (i > 0) classifyAt(i - 1);
-      onProgress(i);
-    }
+    await p.init();
+  } catch (e) {
+    p.terminate();
+    throw e;
+  }
+  return { pool: p, build: 'single-threaded' };
+}
+
+async function analyze() {
+  stopEngine();
+  const token = runToken;
+  done = false;
+  quickDone = false;
+  analysisError = null;
+  const budget = BUDGETS[settings.depth];
+  reviewLabel = budget.label;
+  renderOverview();
+  try {
+    const created = await createPool();
+    if (token !== runToken) return created.pool.terminate();
+    pool = created.pool;
+    const a = new GameAnalysis(
+      fens,
+      plies.map((p) => ({ uci: p.uci, color: p.color, fenBefore: p.fenBefore, fenAfter: p.fenAfter, to: p.to, book: p.book, captured: p.captured })),
+      { white: game.white.rating, black: game.black.rating },
+      pool,
+      budget,
+      scheduleSync,
+    );
+    analysis = a;
+    await a.run();
+    if (token !== runToken) return;
+    performance.mark('blundr:done', { detail: { ...a.stats, workers: pool.size, build: created.build } });
   } catch (e) {
     if (token !== runToken) return;
     analysisError = e instanceof Error ? e.message : String(e);
@@ -196,37 +219,64 @@ async function analyze() {
     renderOverview();
     return;
   }
+  syncFromAnalysis();
   stopEngine();
   await finish();
 }
 
-function classifyAt(k: number) {
-  const p = plies[k];
-  const res = classifyMove({
-    fenBefore: p.fenBefore,
-    uci: p.uci,
-    mover: p.color,
-    pre: evals[k]!,
-    post: evals[k + 1]!,
-    isBook: p.book,
-    rating: game[p.color].rating,
-    lastMove: k > 0 ? { to: plies[k - 1].to, captured: plies[k - 1].captured } : undefined,
+/** Copies the analyzer's state into the page's arrays. */
+function syncFromAnalysis() {
+  const a = analysis;
+  if (!a) return;
+  for (let i = 0; i < fens.length; i++) evals[i] = a.evals[i];
+  for (let k = 0; k < plies.length; k++) {
+    const r = a.results[k];
+    const p = plies[k];
+    const clock = clocks?.[k];
+    moves[k] = r && {
+      ply: k + 1,
+      color: p.color,
+      san: p.san,
+      uci: p.uci,
+      fenBefore: p.fenBefore,
+      fenAfter: p.fenAfter,
+      winDrop: r.loss * 100,
+      accuracy: moveAccuracy(r.winBefore * 100, r.winAfter * 100),
+      classification: r.classification,
+      clockBefore: clock?.before,
+      clockLeft: clock?.left,
+      timeSpent: clock?.spent,
+    };
+  }
+}
+
+let syncFrame = 0;
+let lastOverview = 0;
+function scheduleSync() {
+  if (syncFrame) return;
+  syncFrame = requestAnimationFrame(() => {
+    syncFrame = 0;
+    const a = analysis;
+    if (!a) return;
+    syncFromAnalysis();
+    if (a.quickDone && !quickDone) {
+      quickDone = true;
+      performance.mark('blundr:quick', { detail: { ms: a.stats.quickMs } });
+      renderOverview();
+      renderPlayers();
+      lastOverview = performance.now();
+    } else if (!quickDone) {
+      renderProgress(a.evals.filter(Boolean).length);
+    } else if (performance.now() - lastOverview > 600) {
+      renderOverview();
+      renderPlayers();
+      lastOverview = performance.now();
+    }
+    renderGraph();
+    renderClockChart();
+    updateMoveCells();
+    update();
   });
-  const clock = clocks?.[k];
-  moves[k] = {
-    ply: k + 1,
-    color: p.color,
-    san: p.san,
-    uci: p.uci,
-    fenBefore: p.fenBefore,
-    fenAfter: p.fenAfter,
-    winDrop: res.loss * 100,
-    accuracy: moveAccuracy(res.winBefore * 100, res.winAfter * 100),
-    classification: res.classification,
-    clockBefore: clock?.before,
-    clockLeft: clock?.left,
-    timeSpent: clock?.spent,
-  };
 }
 
 function computeTotals() {
@@ -245,7 +295,8 @@ async function finish() {
   const review: SavedReview = {
     ...game,
     reviewedAt: Date.now(),
-    depth: reviewDepth,
+    depth: 0,
+    budget: reviewLabel,
     startFen: fens[0],
     positions: evals as PositionEval[],
     moves: moves as MoveReview[],
@@ -264,18 +315,6 @@ async function finish() {
   renderMoveList();
   renderClockChart();
   update();
-}
-
-let progressFrame = 0;
-function onProgress(i: number) {
-  if (progressFrame) return;
-  progressFrame = requestAnimationFrame(() => {
-    progressFrame = 0;
-    renderProgress(i);
-    renderGraph();
-    updateMoveCells();
-    if (Math.abs(i - current) <= 1) update();
-  });
 }
 
 /* ============================== Layout ============================== */
@@ -301,7 +340,8 @@ function mount() {
           <button role="tab" data-tab="overview">Overview</button>
           <button role="tab" data-tab="moves">Moves</button>
         </div>
-        <span class="muted small">${escapeHtml([tc, formatDate(game.endedAt)].filter(Boolean).join(' · '))}</span>
+        <span class="refining" id="refining" hidden><span class="dot"></span>Refining…</span>
+        <span class="muted small head-meta">${escapeHtml([tc, formatDate(game.endedAt)].filter(Boolean).join(' · '))}</span>
       </div>
       <div class="tab-body" id="tab-overview">
         <div class="section" id="summary"></div>
@@ -468,12 +508,13 @@ function renderOverview() {
     moments.innerHTML = '';
     return;
   }
-  if (!done) {
+  const refining = document.getElementById('refining');
+  if (refining) refining.hidden = done || !quickDone;
+  if (!quickDone) {
     el.innerHTML = `${head}
       <div class="progress">
-        <div class="progress-top"><span>Analyzing <span class="num" id="prog-count">0 / ${fens.length}</span></span><span class="muted num" id="prog-eta"></span></div>
+        <div class="progress-top"><span>Analyzing <span class="num" id="prog-count"></span></span></div>
         <div class="bar"><i id="prog-bar"></i></div>
-        <div class="muted small">Stockfish 19 · depth ${DEPTHS[settings.depth].depth}</div>
       </div>`;
     moments.innerHTML = '';
     return;
@@ -494,9 +535,9 @@ function renderOverview() {
   el.innerHTML = `${head}
     <div class="acc-row">${acc('white')}${acc('black')}</div>
     <div class="counts">${rows}</div>
-    <div class="sum-foot"><span class="muted small">Stockfish 19 · depth ${reviewDepth}</span>
-      <button class="btn ghost small-btn" id="rerun" title="Analyze again with your depth setting">${ICON.refresh} Re-analyze</button></div>`;
-  el.querySelector('#rerun')!.addEventListener('click', () => {
+    <div class="sum-foot"><span class="muted small">Stockfish 19 · ${escapeHtml(reviewLabel)}</span>
+      ${done ? `<button class="btn ghost small-btn" id="rerun" title="Analyze again with your depth setting">${ICON.refresh} Re-analyze</button>` : ''}</div>`;
+  el.querySelector('#rerun')?.addEventListener('click', () => {
     evals = evals.map(() => undefined);
     moves = moves.map(() => undefined);
     renderMoveList();
@@ -522,15 +563,12 @@ function renderOverview() {
   }`;
 }
 
-function renderProgress(i: number) {
-  const n = fens.length;
+function renderProgress(evaluated: number) {
   const count = document.getElementById('prog-count');
   if (!count) return;
-  count.textContent = `${i + 1} / ${n}`;
-  (document.getElementById('prog-bar') as HTMLElement).style.transform = `scaleX(${(i + 1) / n})`;
-  const elapsed = performance.now() - analyzeStart;
-  const remaining = (elapsed / (i + 1)) * (n - i - 1);
-  document.getElementById('prog-eta')!.textContent = i > 2 && remaining > 1500 ? `~${Math.ceil(remaining / 1000)}s left` : '';
+  const n = fens.length;
+  count.textContent = `${Math.min(evaluated, n)} / ${n}`;
+  (document.getElementById('prog-bar') as HTMLElement).style.transform = `scaleX(${Math.min(1, evaluated / n)})`;
 }
 
 function renderMoveList() {

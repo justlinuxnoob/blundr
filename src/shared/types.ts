@@ -73,7 +73,10 @@ export type ClassCounts = Record<Classification, number>;
 
 export interface SavedReview extends GameRecord {
   reviewedAt: number;
+  /** Search depth (reviews before 1.2); 0 when a node budget was used. */
   depth: number;
+  /** "Normal" or "Deep" node budget (1.2+). */
+  budget?: string;
   startFen: string;
   positions: PositionEval[];
   moves: MoveReview[];

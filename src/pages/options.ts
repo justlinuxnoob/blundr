@@ -1,7 +1,7 @@
 import '@fontsource-variable/inter';
 import './styles/base.css';
 import './page.css';
-import { DEPTHS } from '../engine/engine';
+import { BUDGETS } from '../engine/engine';
 import { clearReviews, countReviews } from '../shared/db';
 import { clearPendingGames, getSettings, saveSettings } from '../shared/storage';
 import type { BoardTheme, DepthSetting, Settings } from '../shared/types';
@@ -13,7 +13,7 @@ renderTopbar('settings');
 
 const DEPTH_INFO: Record<DepthSetting, string> = {
   normal: 'Recommended',
-  deep: 'Most accurate',
+  deep: 'Most accurate, about 3× slower',
 };
 
 let settings: Settings;
@@ -33,10 +33,10 @@ async function render() {
       <div class="section stack">
         <div><h3>Analysis depth</h3><p>Deeper analysis is more precise and takes longer. Applies to new reviews.</p></div>
         <div class="segmented" role="radiogroup">
-          ${(Object.keys(DEPTHS) as DepthSetting[])
+          ${(Object.keys(BUDGETS) as DepthSetting[])
             .map(
               (d) => `<button role="radio" aria-checked="${settings.depth === d}" class="${settings.depth === d ? 'on' : ''}" data-depth="${d}">
-                <b>${DEPTHS[d].label}</b><span>${DEPTH_INFO[d]} · depth ${DEPTHS[d].depth}</span></button>`,
+                <b>${BUDGETS[d].label}</b><span>${DEPTH_INFO[d]}</span></button>`,
             )
             .join('')}
         </div>

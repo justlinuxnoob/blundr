@@ -777,3 +777,32 @@ kbd {
     height: 640px;
   }
 }
+
+/* Background refinement indicator */
+.refining {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-2);
+}
+.refining[hidden] {
+  display: none;
+}
+.refining .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-2);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.refining:not([hidden]) + .head-meta {
+  display: none;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}

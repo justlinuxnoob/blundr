@@ -62,13 +62,13 @@ export function sacrificeSize(fenBefore: string, uci: string): number {
 
 /* ------------------------------ Classification ------------------------------ */
 
-function isCheckmateMove(fen: string, uci: string): boolean {
+export function isCheckmateMove(fen: string, uci: string): boolean {
   const c = new Chess(fen);
   c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
   return c.isCheckmate();
 }
 
-const toMover = (whiteWin: number, mover: Color) => (mover === 'white' ? whiteWin : 100 - whiteWin) / 100;
+export const toMover = (whiteWin: number, mover: Color) => (mover === 'white' ? whiteWin : 100 - whiteWin) / 100;
 
 export interface ClassifyInput {
   fenBefore: string;
@@ -83,6 +83,25 @@ export interface ClassifyInput {
   rating?: number;
   /** The opponent's previous move, used to spot plain recaptures. */
   lastMove?: { to: string; captured: boolean };
+  /** Early result before the 2nd-best line is known: never Brilliant or Great yet. */
+  provisional?: boolean;
+  /** Precomputed facts about the move (computed here when missing). */
+  facts?: MoveFacts;
+}
+
+/** Static facts about a move that don't depend on the engine. */
+export interface MoveFacts {
+  legalMoves: number;
+  sacrifice: number;
+  givesMate: boolean;
+}
+
+export function moveFacts(fenBefore: string, uci: string): MoveFacts {
+  return {
+    legalMoves: new Chess(fenBefore).moves().length,
+    sacrifice: sacrificeSize(fenBefore, uci),
+    givesMate: isCheckmateMove(fenBefore, uci),
+  };
 }
 
 export interface ClassifyResult {
@@ -103,14 +122,14 @@ export function classifyMove(input: ClassifyInput): ClassifyResult {
 
   if (input.isBook) return result('book');
 
-  const legal = new Chess(input.fenBefore).moves().length;
+  const legal = input.facts?.legalMoves ?? new Chess(input.fenBefore).moves().length;
   const isBest = pre.best === uci || legal === 1;
   const second = pre.second ? toMover(pre.second.win, mover) : undefined;
 
   // Brilliant: a sound sacrifice.
   const B = CLASSIFY.brilliant;
-  if (legal > 1 && loss <= B.maxLoss) {
-    const sac = sacrificeSize(input.fenBefore, uci);
+  if (!input.provisional && legal > 1 && loss <= B.maxLoss) {
+    const sac = input.facts?.sacrifice ?? sacrificeSize(input.fenBefore, uci);
     const need = input.rating !== undefined && input.rating < B.lowRatedBelow ? B.minSacrificeLowRated : B.minSacrifice;
     if (sac >= need) {
       // Forced mate for the mover after the move (White POV mate > 0 means White mates).
@@ -123,9 +142,10 @@ export function classifyMove(input: ClassifyInput): ClassifyResult {
 
   if (isBest) {
     const G = CLASSIFY.great;
-    const mates = G.excludeCheckmates && isCheckmateMove(input.fenBefore, uci);
+    const mates = G.excludeCheckmates && (input.facts?.givesMate ?? isCheckmateMove(input.fenBefore, uci));
     const recapture = G.excludeRecaptures && !!input.lastMove?.captured && input.lastMove.to === uci.slice(2, 4);
     if (
+      !input.provisional &&
       legal > 1 &&
       !mates &&
       !recapture &&

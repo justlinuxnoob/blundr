@@ -18,7 +18,25 @@ export interface EngineResult {
   depth: number;
 }
 
+/**
+ * Single-threaded Lite build, one per worker. (The multi-threaded build was
+ * measured slower for this workload: resetting it costs ~66 ms vs ~6 ms, and
+ * short searches run slower. Parallelism comes from separate workers instead.)
+ */
 export const ENGINE_URL = '/engine/stockfish-19-lite-single.js';
+
+export interface AnalyzeOptions {
+  /** Fixed node budget: the same result on every machine, only the time differs. */
+  nodes: number;
+  multipv?: 1 | 2;
+  /** Safety cap so a pathological position can't stall the queue. */
+  maxMs?: number;
+  /**
+   * Clear the hash first so the result only depends on the position and the
+   * budget, not on what this engine searched before. Same answer with any number of workers.
+   */
+  fresh?: boolean;
+}
 
 /** How the engine is reached: a Web Worker in the extension, a child process in tests. */
 export interface Transport {
@@ -49,6 +67,7 @@ export class Engine {
   private transport: Transport;
   private handlers = new Set<(line: string) => void>();
   private failed: Error | null = null;
+  private multipv = 0;
 
   constructor(transport: Transport | string = ENGINE_URL) {
     this.transport = typeof transport === 'string' ? workerTransport(transport) : transport;
@@ -86,12 +105,13 @@ export class Engine {
     });
   }
 
-  async init(): Promise<void> {
+  /** Small hash per engine so several engines fit in a low-end laptop's memory. */
+  async init(hashMb = 16): Promise<void> {
     const ok = this.waitFor((l) => l === 'uciok', 30000);
     this.send('uci');
     await ok;
-    this.send('setoption name Hash value 32');
-    this.send('setoption name MultiPV value 2');
+    this.send(`setoption name Hash value ${hashMb}`);
+    this.send('setoption name Threads value 1');
     await this.ready();
   }
 
@@ -106,7 +126,18 @@ export class Engine {
     await this.ready();
   }
 
-  analyze(fen: string, depth: number, maxMs: number): Promise<EngineResult> {
+  async analyze(fen: string, opts: AnalyzeOptions): Promise<EngineResult> {
+    if (opts.fresh) await this.newGame();
+    return this.search(fen, opts);
+  }
+
+  private search(fen: string, opts: AnalyzeOptions): Promise<EngineResult> {
+    const multipv = opts.multipv ?? 1;
+    const maxMs = opts.maxMs ?? 60_000;
+    if (multipv !== this.multipv) {
+      this.send(`setoption name MultiPV value ${multipv}`);
+      this.multipv = multipv;
+    }
     const res: EngineResult = { lines: [], depth: 0 };
     const lineDepth: number[] = [];
     const h = (line: string) => {
@@ -138,7 +169,7 @@ export class Engine {
       return res;
     });
     this.send(`position fen ${fen}`);
-    this.send(`go depth ${depth} movetime ${maxMs}`);
+    this.send(`go nodes ${opts.nodes} movetime ${maxMs}`);
     return done.catch((e) => {
       this.handlers.delete(h);
       throw e;
@@ -151,7 +182,15 @@ export class Engine {
   }
 }
 
-export const DEPTHS = {
-  normal: { depth: 16, ms: 4000, label: 'Normal' },
-  deep: { depth: 20, ms: 9000, label: 'Deep' },
+/**
+ * Node budgets per position (same result on every machine; only time differs).
+ * quick: 2-line pass on every position. full: 1 line. multipv: 2 lines, for
+ * possible Great/Brilliant moves. verify: re-check of positions after a move
+ * that looks like a Mistake or Blunder. Normal ≈ the old depth-16 analysis
+ * (depth 16 used a median of 110-165k nodes on one line).
+ */
+export const BUDGETS = {
+  normal: { label: 'Normal', quick: 30_000, full: 200_000, multipv: 350_000, verify: 1_000_000 },
+  deep: { label: 'Deep', quick: 30_000, full: 1_000_000, multipv: 1_500_000, verify: 3_000_000 },
 } as const;
+export type Budget = (typeof BUDGETS)[keyof typeof BUDGETS];
