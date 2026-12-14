@@ -1,5 +1,6 @@
 import { Chess, type Move } from 'chess.js';
 import { expectedPoints } from './analysis';
+import { brilliance, type Brilliance } from './brilliant';
 import { CLASSIFY, PIECE_VALUE } from './classify-config';
 import type { Classification, Color, PositionEval } from './types';
 
@@ -24,7 +25,7 @@ function moveGain(m: Move): number {
  */
 export function exchangeOn(chess: Chess, square: string, depth = 0): number {
   if (depth > 12) return 0;
-  const caps = chess.moves({ verbose: true }).filter((m) => m.to === square && m.captured);
+  const caps = chess.moves({ verbose: true }).filter((m) => m.to === square && m.captured && m.captured !== 'k');
   if (!caps.length) return 0;
   caps.sort((a, b) => PIECE_VALUE[a.piece] - PIECE_VALUE[b.piece]);
   const m = caps[0];
@@ -38,7 +39,7 @@ export function exchangeOn(chess: Chess, square: string, depth = 0): number {
 export function bestCaptureGain(chess: Chess): { gain: number; move?: Move } {
   let best: { gain: number; move?: Move } = { gain: 0 };
   for (const m of chess.moves({ verbose: true })) {
-    if (!m.captured) continue;
+    if (!m.captured || m.captured === 'k') continue;
     chess.move(m);
     const g = moveGain(m) - exchangeOn(chess, m.to);
     chess.undo();
@@ -53,6 +54,10 @@ export interface SacrificeInfo {
   size: number;
   /** Whether the material the opponent wins is the piece that just moved. */
   movedPiece: boolean;
+  /** Value of the piece the opponent's best capture takes (0 if none). */
+  target?: number;
+  /** Square of that capture. */
+  targetSquare?: string;
 }
 
 /**
@@ -69,7 +74,37 @@ export function sacrificeInfo(fenBefore: string, uci: string): SacrificeInfo {
   if (chess.isCheckmate()) return { size: 0, movedPiece: false };
   const capture = bestCaptureGain(chess);
   const after = materialBalance(chess, mover) - capture.gain;
-  return { size: before - after, movedPiece: capture.move?.to === m.to };
+  return { size: before - after, movedPiece: capture.move?.to === m.to, ...(capture.move ? { target: PIECE_VALUE[capture.move.captured!], targetSquare: capture.move.to } : {}) };
+}
+
+/**
+ * The position with `color` to move swapped for the opponent (a "pass"), for
+ * asking what the opponent could already take. No en passant after a pass.
+ */
+function passed(fen: string, color: Color): Chess {
+  const parts = fen.split(' ');
+  parts[1] = color === 'white' ? 'b' : 'w';
+  parts[3] = '-';
+  return new Chess(parts.join(' '), { skipValidation: true });
+}
+
+/**
+ * Pieces (knight or bigger) of `color` that are attacked and either undefended
+ * or attacked by something cheaper.
+ */
+export function threatenedPieces(chess: Chess, color: Color): number {
+  const us = color[0] as 'w' | 'b';
+  const them = us === 'w' ? 'b' : 'w';
+  let n = 0;
+  for (const row of chess.board())
+    for (const sq of row) {
+      if (!sq || sq.color !== us || sq.type === 'p' || sq.type === 'k') continue;
+      const attackers = chess.attackers(sq.square, them);
+      if (!attackers.length) continue;
+      const cheapest = Math.min(...attackers.map((a) => PIECE_VALUE[chess.get(a)!.type] || 100));
+      if (!chess.attackers(sq.square, us).length || cheapest < PIECE_VALUE[sq.type]) n++;
+    }
+  return n;
 }
 
 /**
@@ -89,6 +124,22 @@ export function effectiveSacrifice(info: SacrificeInfo): number {
   return info.movedPiece || info.size >= PIECE_VALUE.n ? Math.max(0, info.size) : 0;
 }
 
+/**
+ * The sacrifice a move *creates*: what it puts en prise beyond what the
+ * opponent could already win on that piece before the move (pawns, 0 if
+ * none). Walking out of a fork, or moving a piece that is attacked anyway to
+ * another attacked square, is not a sacrifice. Material hanging elsewhere
+ * (a loose pawn) doesn't reduce a real sacrifice.
+ */
+export function createdSacrifice(fenBefore: string, uci: string, info = sacrificeInfo(fenBefore, uci)): number {
+  const counted = effectiveSacrifice(info);
+  if (counted <= 0 || !info.targetSquare) return counted > 0 ? counted : 0;
+  const mover: Color = fenBefore.split(' ')[1] === 'w' ? 'white' : 'black';
+  // The same piece before the move: where the moved piece came from, or the target square itself.
+  const square = info.targetSquare === uci.slice(2, 4) ? uci.slice(0, 2) : info.targetSquare;
+  return Math.max(0, counted - exchangeOn(passed(fenBefore, mover), square));
+}
+
 /** A capture that wins the whole piece: nothing comes back after the exchange. */
 export function isFreeCapture(fenBefore: string, uci: string): boolean {
   const chess = new Chess(fenBefore);
@@ -98,12 +149,6 @@ export function isFreeCapture(fenBefore: string, uci: string): boolean {
 }
 
 /* ------------------------------ Classification ------------------------------ */
-
-export function isCheckmateMove(fen: string, uci: string): boolean {
-  const c = new Chess(fen);
-  c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
-  return c.isCheckmate();
-}
 
 /** Lichess win% (White POV, 0..100) to the mover's 0..1. */
 export const toMover = (whiteWin: number, mover: Color) => (mover === 'white' ? whiteWin : 100 - whiteWin) / 100;
@@ -132,18 +177,58 @@ export interface ClassifyInput {
 /** Static facts about a move that don't depend on the engine. */
 export interface MoveFacts {
   legalMoves: number;
-  /** Sacrifice that counts for Brilliant (see effectiveSacrifice). */
+  /** Pawns of material the move newly puts en prise (see createdSacrifice). */
   sacrifice: number;
+  /** Pawns the mover is down after the opponent's best capture, hanging before or not. */
+  rawSacrifice: number;
+  /** Value of the piece the opponent's best capture takes. */
+  target: number;
+  /** Mover's material balance before the move (pawns). */
+  balanceBefore: number;
   givesMate: boolean;
+  givesCheck: boolean;
+  inCheck: boolean;
+  capture: boolean;
   freeCapture: boolean;
+  /** The move leaves fewer of the mover's pieces threatened (it saves something). */
+  rescues: boolean;
+  /** The move takes a piece the opponent can't take back. */
+  capturesUndefended: boolean;
+  /** A capture that gives nothing up. */
+  evenTrade: boolean;
+  /** In check, and the move is a king move or takes the checking piece. */
+  obviousCheckReply: boolean;
 }
 
 export function moveFacts(fenBefore: string, uci: string): MoveFacts {
+  const chess = new Chess(fenBefore);
+  const mover: Color = chess.turn() === 'w' ? 'white' : 'black';
+  const them = chess.turn() === 'w' ? 'b' : 'w';
+  const legalMoves = chess.moves().length;
+  const inCheck = chess.inCheck();
+  const checkers = inCheck ? chess.attackers(chess.findPiece({ type: 'k', color: chess.turn() })[0], them) : [];
+  const threatenedBefore = threatenedPieces(chess, mover);
+  const balanceBefore = materialBalance(chess, mover);
+  const info = sacrificeInfo(fenBefore, uci);
+  const sacrifice = createdSacrifice(fenBefore, uci, info);
+  const m = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+  const capture = !!m.captured;
+  const retakes = capture && chess.moves({ verbose: true }).some((x) => x.to === m.to && x.captured);
   return {
-    legalMoves: new Chess(fenBefore).moves().length,
-    sacrifice: effectiveSacrifice(sacrificeInfo(fenBefore, uci)),
-    givesMate: isCheckmateMove(fenBefore, uci),
+    legalMoves,
+    sacrifice,
+    rawSacrifice: info.size,
+    target: info.target ?? 0,
+    balanceBefore,
+    givesMate: chess.isCheckmate(),
+    givesCheck: chess.inCheck(),
+    inCheck,
+    capture,
     freeCapture: isFreeCapture(fenBefore, uci),
+    rescues: threatenedPieces(chess, mover) < threatenedBefore,
+    capturesUndefended: capture && !retakes,
+    evenTrade: capture && sacrifice <= 0,
+    obviousCheckReply: inCheck && (m.piece === 'k' || checkers.includes(m.to)),
   };
 }
 
@@ -153,16 +238,8 @@ export interface ClassifyResult {
   loss: number;
   winBefore: number;
   winAfter: number;
-}
-
-/** Sacrifice size and allowed loss for Brilliant at this rating. */
-export function brilliantNeeds(rating: number | undefined, sacrifice: number): { minSacrifice: number; maxLoss: number } {
-  const B = CLASSIFY.brilliant;
-  const low = rating !== undefined && rating < B.lowRatedBelow;
-  return {
-    minSacrifice: low ? B.minSacrificeLowRated : B.minSacrifice,
-    maxLoss: low && sacrifice >= PIECE_VALUE.n ? B.maxLossLowRated : B.maxLoss,
-  };
+  /** How the move scored as a sacrifice, when it is one. */
+  brilliance?: Brilliance;
 }
 
 const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
@@ -173,7 +250,8 @@ export function classifyMove(input: ClassifyInput): ClassifyResult {
   const winAfter = expectedPoints(post, mover, rating);
   // Rounded so the published cutoffs are inclusive despite floating point.
   const loss = round6(Math.max(0, winBefore - winAfter));
-  const result = (classification: Classification): ClassifyResult => ({ classification, loss, winBefore, winAfter });
+  let scored: Brilliance | undefined;
+  const result = (classification: Classification): ClassifyResult => ({ classification, loss, winBefore, winAfter, ...(scored ? { brilliance: scored } : {}) });
 
   if (input.isBook) return result('book');
 
@@ -185,15 +263,10 @@ export function classifyMove(input: ClassifyInput): ClassifyResult {
   // decided whatever the rating, even where the rating-aware curve says only 85%.
   const secondPlain = pre.second ? expectedPoints(pre.second, mover) : undefined;
 
-  // Brilliant: a sound sacrifice.
-  const B = CLASSIFY.brilliant;
-  const need = brilliantNeeds(rating, facts.sacrifice);
-  if (!input.provisional && legal > 1 && loss <= need.maxLoss && facts.sacrifice >= need.minSacrifice) {
-    // Forced mate for the mover after the move (White POV mate > 0 means White mates).
-    const mateIn = post.mate !== undefined ? (mover === 'white' ? post.mate : -post.mate) : undefined;
-    const quickMate = mateIn !== undefined && mateIn > 0 && mateIn <= B.mateWithin;
-    const notVictoryLap = secondPlain === undefined || secondPlain < B.completelyWinning;
-    if (quickMate || (winAfter >= B.minWinAfter && notVictoryLap)) return result('brilliant');
+  // Brilliant: a sound sacrifice, scored by type (see brilliant.ts).
+  if (!input.provisional && legal > 1 && facts.sacrifice > 0) {
+    scored = brilliance(input, facts);
+    if (scored.score >= CLASSIFY.brilliant.minScore) return result('brilliant');
   }
 
   if (isBest) {
@@ -216,8 +289,9 @@ export function classifyMove(input: ClassifyInput): ClassifyResult {
 
 /**
  * Great: the best move when it really matters. Either the only good move (the
- * 2nd-best is ≥ 0.08 worse), or a turning point: the best move holds a losing
+ * 2nd-best is ≥ 0.10 worse), or a turning point: the best move holds a losing
  * position or keeps a winning one where the 2nd-best wouldn't (≥ 0.06 worse).
+ * Never for checkmate, recaptures, free pieces or the obvious reply to a check.
  */
 function isGreat(input: ClassifyInput, facts: MoveFacts, winBefore: number, second: number, secondPlain: number, loss: number): boolean {
   const G = CLASSIFY.great;
@@ -225,6 +299,7 @@ function isGreat(input: ClassifyInput, facts: MoveFacts, winBefore: number, seco
   if (G.excludeCheckmates && facts.givesMate) return false;
   if (G.excludeRecaptures && input.lastMove?.captured && input.lastMove.to === input.uci.slice(2, 4)) return false;
   if (G.excludeFreeCaptures && facts.freeCapture) return false;
+  if (facts.inCheck && (facts.obviousCheckReply || facts.legalMoves < G.minLegalInCheck)) return false;
   if (winBefore < G.minWinBefore || secondPlain >= G.completelyWinning) return false;
   const gap = winBefore - second;
   if (gap >= G.secondBestGap) return true;

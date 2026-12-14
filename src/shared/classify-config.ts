@@ -37,7 +37,7 @@ export const CLASSIFY = {
 
   great: {
     /** The 2nd-best move must be at least this much worse than the best (the only good move). */
-    secondBestGap: 0.08,
+    secondBestGap: 0.1,
     /**
      * A smaller gap is enough when the best move changes the outcome and the
      * 2nd-best doesn't: losing → holding, or equal → winning.
@@ -56,27 +56,87 @@ export const CLASSIFY = {
     excludeRecaptures: true,
     /** Taking a piece that was simply hanging is just Best. */
     excludeFreeCaptures: true,
+    /**
+     * Answering a check: a king move or taking the checking piece is the obvious
+     * reply, so only a block can be Great, and only with at least this many legal moves.
+     */
+    minLegalInCheck: 3,
   },
 
+  /**
+   * Brilliant: a sound sacrifice. Modelled on the LiChess Tools detector
+   * (Siderite, MIT): every move gets a 0..1 value per *principle*, each
+   * *type* of brilliancy is a weighted average of some principles, and the
+   * average is mapped to a 0..100 score. The best-scoring type wins and
+   * `minScore` or more is Brilliant. A type also needs each of its `required`
+   * principles at `requiredMin` or more; every type requires a sacrifice.
+   *
+   * Win% values here are the mover's winning chances, 0..100, on the
+   * rating-aware curve (notAlreadyWinning uses the plain Lichess curve: +6 is
+   * decided at any rating).
+   */
   brilliant: {
-    /** a) best or near-best */
-    maxLoss: 0.02,
-    /**
-     * ...or anything short of a Mistake for a piece sacrifice by a player below
-     * `lowRatedBelow` (chess.com is more generous with newer players).
-     */
-    maxLossLowRated: 0.1,
-    /** b) a real sacrifice: material the mover is down after static exchanges (pawns) */
-    minSacrifice: 2,
-    /** ...for players rated below `lowRatedBelow`. A 1-pawn sacrifice must be the moved pawn itself. */
-    minSacrificeLowRated: 1,
+    minScore: 70,
+    requiredMin: 0.5,
+    /** Ratings below this get the `lowRated` thresholds (chess.com is more generous with newer players). */
     lowRatedBelow: 1200,
-    /** c) win chance after the move */
-    minWinAfter: 0.5,
-    /** d) no "victory lap": the 2nd-best move must not also be completely winning (plain Lichess curve, about +6) */
-    completelyWinning: 0.9,
-    /** Exception: a sacrifice followed by forced mate within this many moves always counts. */
-    mateWithin: 6,
+    /** Win% lost vs the engine's best line: full marks up to `fullLoss`, none from `zeroLoss`. */
+    bestMove: { fullLoss: 1, zeroLoss: 4, lowRated: { fullLoss: 3, zeroLoss: 12 } },
+    /**
+     * Win% without this move (the 2nd-best line, or the position before if
+     * lower): full marks up to `full`, none from `zero`.
+     */
+    notAlreadyWinning: { full: 85, zero: 95 },
+    /** Win% after the move: none up to `zero`, full marks from `full`. */
+    soundAfter: { zero: 44, full: 48 },
+    /**
+     * Pawns of material the move newly puts en prise, after the opponent's best
+     * capture and the recaptures: none up to `zero`, full marks from `full`.
+     * Material that was already hanging before the move doesn't count, nor
+     * material won straight back with the mover's next move in the engine line
+     * when the opponent had to take (a check, or a single piece that can take).
+     */
+    sacrifice: { zero: 1, full: 2, lowRated: { zero: 0, full: 1 } },
+    /**
+     * Forced mate for the mover after the move: full marks within `full` moves,
+     * none from `zero`. None at all when the 2nd-best move also forces mate.
+     */
+    mate: { full: 6, zero: 10 },
+    /** Win% gap to the 2nd-best line for full "only move" marks. */
+    onlyMoveGap: 20,
+    /**
+     * Principles that a plain good move already scores: their share of a type's
+     * weight maps to score 0, the type's `full` average maps to `minScore`.
+     */
+    baseline: ['bestMove', 'soundAfter', 'notAlreadyWinning', 'independence', 'quietMove'],
+    /** On equal scores the type listed first is reported. */
+    types: {
+      mating: {
+        required: ['matingAttack', 'sacrifice', 'bestMove'],
+        full: 0.85,
+        weights: { matingAttack: 28, sacrifice: 22, bestMove: 18, heavySacrifice: 8, soundAfter: 6, onlyMove: 10, compensation: 8 },
+      },
+      sacrifice: {
+        required: ['bestMove', 'sacrifice', 'soundAfter', 'notAlreadyWinning', 'independence'],
+        full: 0.88,
+        weights: { bestMove: 20, sacrifice: 20, soundAfter: 15, notAlreadyWinning: 13, independence: 13, compensation: 6, heavySacrifice: 6, onlyMove: 7 },
+      },
+      combination: {
+        required: ['bestMove', 'sacrifice', 'regainsMaterial', 'soundAfter', 'notAlreadyWinning', 'independence'],
+        full: 0.86,
+        weights: { bestMove: 18, sacrifice: 18, regainsMaterial: 18, soundAfter: 15, independence: 15, notAlreadyWinning: 5, compensation: 3, onlyMove: 8 },
+      },
+      positional: {
+        required: ['bestMove', 'sacrifice', 'lastingSacrifice', 'soundAfter', 'notAlreadyWinning', 'independence'],
+        full: 0.88,
+        weights: { bestMove: 18, sacrifice: 18, lastingSacrifice: 18, soundAfter: 15, notAlreadyWinning: 13, independence: 13, compensation: 5 },
+      },
+      quiet: {
+        required: ['quietMove', 'bestMove', 'sacrifice', 'soundAfter', 'notAlreadyWinning'],
+        full: 0.87,
+        weights: { quietMove: 16, bestMove: 16, sacrifice: 18, soundAfter: 14, independence: 12, notAlreadyWinning: 6, onlyMove: 12, heavySacrifice: 6 },
+      },
+    },
   },
 } as const;
 

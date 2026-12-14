@@ -1,5 +1,6 @@
 import { expectedPoints } from '../shared/analysis';
-import { brilliantNeeds, classifyMove, moveFacts, type ClassifyResult, type MoveFacts } from '../shared/classify';
+import { brilliantCandidate } from '../shared/brilliant';
+import { classifyMove, moveFacts, type ClassifyResult, type MoveFacts } from '../shared/classify';
 import { CLASSIFY } from '../shared/classify-config';
 import { terminalEval, toPositionEval } from '../shared/evaluate';
 import type { Color, PositionEval } from '../shared/types';
@@ -223,8 +224,8 @@ export class GameAnalysis {
     const loss = Math.max(0, winBefore - winAfter);
     const G = CLASSIFY.great;
 
-    const need = brilliantNeeds(rating, facts.sacrifice);
-    if (facts.sacrifice >= need.minSacrifice && loss <= (early ? Math.max(CLASSIFY.goodMax, need.maxLoss) + 0.02 : need.maxLoss)) return true;
+    // Quick evals are noisy: allow 5 more win% points of loss for a sacrifice.
+    if (brilliantCandidate(facts, loss * 100, rating, early ? 5 : 0)) return true;
 
     const isBest = pre.best === p.uci || (early && loss <= CLASSIFY.excellentMax);
     if (!isBest || winBefore < G.minWinBefore - (early ? 0.05 : 0)) return false;
@@ -232,6 +233,7 @@ export class GameAnalysis {
     if (G.excludeFreeCaptures && facts.freeCapture) return false;
     const prev = this.plies[k - 1];
     if (G.excludeRecaptures && prev?.captured && prev.to === p.uci.slice(2, 4)) return false;
+    if (facts.inCheck && (facts.obviousCheckReply || facts.legalMoves < G.minLegalInCheck)) return false;
     // Gap to the 2nd-best move, from the quick 2-line pass.
     const q = this.quickEvals[k];
     if (q?.second) {

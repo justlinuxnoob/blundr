@@ -6,3 +6,4 @@ release/
 *.log
 .vite/
 .claude/
+.scale-data/

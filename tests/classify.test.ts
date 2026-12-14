@@ -42,7 +42,7 @@ describe('chess.com expected-points cutoffs', () => {
 });
 
 describe('Great', () => {
-  it('is the only good move (2nd best ≥ 0.08 worse)', () => {
+  it('is the only good move (2nd best ≥ 0.10 worse)', () => {
     const r = classifyMove({ fenBefore: START, uci: 'e2e4', mover: 'white', pre: ev(0.55, { best: 'e2e4', second: { move: 'd2d4', win: 40 } }), post: ev(0.55), isBook: false });
     expect(r.classification).toBe('great');
   });
@@ -99,7 +99,7 @@ describe('sacrifice detection (static exchange)', () => {
   });
   it('the same pawn left behind by a king walk would be 1 pawn, but not the moved piece', () => {
     const info = sacrificeInfo(CASTLE, 'e8d8');
-    expect(info).toEqual({ size: 1, movedPiece: false });
+    expect(info).toMatchObject({ size: 1, movedPiece: false });
     expect(effectiveSacrifice(info)).toBe(0);
   });
   it('castling is not Brilliant for a low-rated player', () => {
@@ -118,7 +118,7 @@ describe('sacrifice detection (static exchange)', () => {
     // Nothing guards the c3 knight from the b4 bishop; White plays h3 anyway.
     const fen = 'rnbqk2r/pppp1ppp/5n2/4p3/1b2P3/2N5/P1P2PPP/R1BQKBNR w KQkq - 0 4';
     const info = sacrificeInfo(fen, 'h2h3');
-    expect(info).toEqual({ size: 3, movedPiece: false });
+    expect(info).toMatchObject({ size: 3, movedPiece: false });
     expect(effectiveSacrifice(info)).toBe(3);
   });
   it('en passant: a pawn taken back is no sacrifice, a free one is a free capture', () => {

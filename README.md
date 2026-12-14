@@ -67,9 +67,65 @@ All thresholds live in [`src/shared/classify-config.ts`](src/shared/classify-con
 | Mistake | 0.10 to 0.20 |
 | Blunder | More than 0.20 |
 | Miss | Replaces Mistake/Blunder when the opponent's previous move handed you ≥ 0.10 expected points and your move gives back at least half of it. |
-| Great | The best move, when it matters, in one of two cases. (1) The only good move: the 2nd-best is ≥ 0.08 worse. (2) A turning point: the best move holds a position the 2nd-best would lose, or keeps one winning, with a gap of ≥ 0.06. Never for checkmating moves, plain recaptures, taking a piece that was simply hanging, already lost positions, or when the 2nd-best move still wins easily (about +6). |
-| Brilliant | A sound sacrifice, meeting all four conditions. (1) Best or near-best: loss ≤ 0.02. Below 1200 rating, a piece sacrifice may lose up to 0.10. (2) After the opponent's best capture is resolved by static exchange, the player is down 2+ pawns (1+ below 1200). (3) Win chance after the move ≥ 0.50. (4) The 2nd-best move did not also leave the player completely winning (about +6). A sacrifice followed by forced mate within 6 moves always counts. Castling and promotions are never sacrifices. A pawn that is merely left unguarded doesn't count: only the moved piece, or a minor piece's worth or more left hanging. |
+| Great | The best move, when it matters, in one of two cases. (1) The only good move: the 2nd-best is ≥ 0.10 worse. (2) A turning point: the best move holds a position the 2nd-best would lose, or keeps one winning, with a gap of ≥ 0.06. Never for checkmating moves, plain recaptures, taking a piece that was simply hanging, the obvious reply to a check (a king move or taking the checker), already lost positions, or when the 2nd-best move still wins easily (about +6). |
+| Brilliant | A sound sacrifice, scored like the [LiChess Tools](https://github.com/Siderite/lichessTools) detector. See *Brilliant in detail* below. |
 | Book | Early moves that follow a small built-in opening book |
+
+### Brilliant in detail
+
+Code: [`src/shared/brilliant.ts`](src/shared/brilliant.ts). Every move gets a 0-to-1 value for each *principle* (win% is the mover's winning chances, 0 to 100):
+
+| Principle | Full marks | Zero |
+| --- | --- | --- |
+| Best move | loses ≤ 1 win% vs the engine's best line (≤ 3 below 1200 rating) | ≥ 4 (≥ 12 below 1200) |
+| Sacrifice | ≥ 2 pawns of material newly put en prise (≥ 1 below 1200) | ≤ 1 (0 below 1200) |
+| Sound after | win% after the move ≥ 48 | ≤ 44 |
+| Not already winning | win% *without* this move ≤ 85: the 2nd-best line, or the position before if lower (plain Lichess curve) | ≥ 95 |
+| Independence | not answering a check, not saving a threatened piece, not taking an undefended piece, not an even trade | any of those |
+| Mating attack | forced mate for the mover within 6 moves, and the 2nd-best move doesn't mate too | 10+ |
+| Regains material | the engine line wins the material back | it doesn't |
+| Quiet | no capture, no check | either |
+
+The sacrifice is measured by static exchange: the opponent's best capture after the move, with recaptures, minus what the move itself took. It only counts what the move *creates*: material that could already be taken before the move (a piece caught in a fork, a piece that was attacked anyway) is subtracted, so stepping out of a fork check is not a sacrifice. Castling and promotions are never sacrifices, and a pawn left unguarded elsewhere doesn't count. Material won straight back doesn't count either: when the opponent has to take (the move gives check, or only one piece can take) and the mover's next move in the engine line regains it, nothing was given up. That is the test the Lichess puzzle tagger uses for its *sacrifice* theme.
+
+"Not already winning" follows chess.com's wording, *not completely winning even without finding it*. So it looks at the 2nd-best move: Morphy's 13.Rxd7 comes at +6.7, but the next-best move is only +5.4.
+
+Five types of brilliancy weigh these differently. A type only counts when each of its required principles is at least 0.5, and its weighted average (with small extras for a bigger sacrifice, the only good move, and keeping the eval) maps to a 0–100 score. 70 or more is Brilliant; the best-scoring type is the one reported.
+
+| Type | Requires |
+| --- | --- |
+| Sacrifice | best move, sacrifice, sound after, not already winning, independence |
+| Mating | forced mate within 6, sacrifice, best move (already winning is fine) |
+| Combination | best move, sacrifice, the line wins the material back, sound after, not already winning, independence |
+| Positional | best move, sacrifice, the material is *not* won back, sound after, not already winning, independence |
+| Quiet | no capture or check, best move, sacrifice, sound after, not already winning |
+
+All thresholds and weights are in [`classify-config.ts`](src/shared/classify-config.ts).
+
+### Scale check (1.6)
+
+Two CC0 sets from [database.lichess.org](https://database.lichess.org/), streamed and cut off early so nothing is downloaded in full. *Sacrifice puzzles* are 2,000 puzzles with the `sacrifice` theme, judged on the solution's first move. *Plain puzzles* are 2,000 whose first move is a capture, recapture or check without that theme, so a Brilliant there is a false positive. *Games* are 100 rated blitz/rapid games from November 2026, both players 800–1999, reviewed with the full pipeline at Normal.
+
+| | 1.5 | 1.6 |
+| --- | --- | --- |
+| Sacrifice puzzles: sacrifice detected | 75.5% | 57.7% |
+| Sacrifice puzzles: Brilliant | 67.0% | 52.4% |
+| Plain puzzles: sacrifice detected | 8.1% | 1.8% |
+| Plain puzzles: Brilliant (false positives) | **5.2%** (103) | **1.6%** (31) |
+| Plain recaptures: Brilliant | 3.6% | 0.0% |
+| Games: Brilliant | 21 (1 per 4.8 games) | 8 (1 per 12.5 games) |
+| Games: Great per game | 2.33 | 1.84 |
+
+The lower detection on sacrifice puzzles is mostly on purpose. In 413 of them the first move gives nothing up (the sacrifice comes later in the solution). In 300 it is a desperado: a piece that was already attacked is traded off. Most of the 1.5 Brilliants in the games were moves made while a piece was already hanging, or while already +4 to +11. The remaining plain-puzzle "false positives" are mostly mating sacrifices (Qxh7+ and mate) and only-winning-move offers that the Lichess tagger doesn't mark as sacrifices. 1 Brilliant per 12.5 games is below the 1 per 5–10 that chess.com seems to give at these ratings. None of the thresholds raises it without bringing back those fake Brilliants.
+
+To reproduce (results in `.scale-data/`, git-ignored):
+
+```bash
+node scripts/scale-fetch.mjs puzzles
+node scripts/scale-fetch.mjs games
+SCALE=puzzles npx vitest run tests/scale.test.ts --silent=false
+SCALE=games npx vitest run tests/scale.test.ts --silent=false
+```
 
 **Accuracy** is the Lichess formula: a volatility-weighted mean and a harmonic mean of per-move accuracies. Each move's accuracy uses the mover's rating-aware expected points.
 
@@ -116,7 +172,7 @@ Code: [`src/engine/analyzer.ts`](src/engine/analyzer.ts), [`src/engine/pool.ts`]
   2. *Full*: 200k nodes, 1 line. Positions where the move played could be Great or Brilliant (best move with a clear gap to the 2nd-best, or a material sacrifice) get 2 lines and 350k nodes instead.
   3. *Checks*: the position after any move that looks like a Mistake or Blunder is re-searched with 1M nodes, since a shallow search that misses a refutation makes a good move look bad. Moves that become Great/Brilliant candidates get a 2-line search.
 - Brilliant and Great are only awarded once the 2nd-best line is known. Until then a small *Refining…* indicator shows.
-- **Deep** uses 1M / 1.5M / 3M nodes for the same passes. It is about 3× slower and catches very deep combinations that Normal can miss (for example Kasparov's 24.Rxd4!! / 25.Re7+ against Topalov).
+- **Deep** uses 1M / 1.5M / 3M nodes for the same passes. It is about 3× slower and catches very deep combinations that Normal can miss. (Since 1.6, Normal also finds Kasparov's 24.Rxd4!! and 25.Re7+ against Topalov.)
 
 The multi-threaded Stockfish build was tested too (cross-origin isolated extension pages). It was slower for this workload: resetting it between positions costs about 66 ms instead of 6 ms, and short searches run slower. So Blundr parallelizes across workers instead.
 
@@ -209,7 +265,7 @@ The extension pages also set `'wasm-unsafe-eval'` in their CSP, which Chrome req
 - [Inter](https://rsms.me/inter/) by Rasmus Andersson (SIL Open Font License)
 - Win% and accuracy formulas from [Lichess](https://lichess.org/page/accuracy); classification cutoffs from chess.com's published expected-points model
 - Classification ideas from [WintrChess](https://github.com/wintrcat/wintrchess) by wintrcat (GPL-3.0): no Great for taking a hanging piece, no Great or Brilliant when the 2nd-best move still wins easily, and no promotions as sacrifices
-- Brilliant-move ideas from [LiChess Tools](https://github.com/Siderite/lichessTools) by Siderite (TotalNoob69): judging "already winning" separately from the sacrifice, and only counting a real offer as a sacrifice
+- The Brilliant detector follows [LiChess Tools](https://github.com/Siderite/lichessTools) by Siderite (TotalNoob69, MIT): its principles, brilliancy types, weights and score mapping ([BrilliantMoveAnalyzer](https://github.com/Siderite/lichessTools/blob/stable/scripts/lichessTools-chessMetrics-BrilliantMoveAnalyzer.js)), adapted here with required principles per type and a sacrifice that must be newly created
 
 Blundr is not affiliated with or endorsed by Chess.com.
 
