@@ -34,6 +34,7 @@ export type Classification =
   | 'good'
   | 'inaccuracy'
   | 'mistake'
+  | 'miss'
   | 'blunder';
 
 /** Engine evaluation of a position, always from White's point of view. */
@@ -60,8 +61,10 @@ export interface MoveReview {
   fenBefore: string;
   fenAfter: string;
   classification: Classification;
-  /** Drop in the mover's winning chances, 0..100. */
+  /** Drop in the mover's winning chances, 0..100 (rating-aware expected points). */
   winDrop: number;
+  /** Mover's winning chances before the move, 0..100 (rating-aware; 1.4+). */
+  winBefore?: number;
   accuracy: number;
   /** Mover's clock: seconds left before the move, after it, and spent on it. */
   clockBefore?: number;
@@ -82,6 +85,8 @@ export interface SavedReview extends GameRecord {
   moves: MoveReview[];
   accuracy: { white: number; black: number };
   counts: { white: ClassCounts; black: ClassCounts };
+  /** Estimated performance rating for this game (1.4+). */
+  gameRating?: { white?: number; black?: number };
   opening?: string;
 }
 
@@ -115,6 +120,8 @@ export interface ColorSummary {
   accuracy: number;
   inaccuracies: number;
   mistakes: number;
+  /** Misses (1.4+; absent in older summaries). */
+  misses?: number;
   blunders: number;
   blundersByPhase: Record<Phase, number>;
   /** Blunders made with under 30 s on the clock. */

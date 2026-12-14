@@ -143,7 +143,7 @@ async function render() {
         : `
     <div class="kpis">
       <div class="card panel kpi"><div class="big-num num">${a.avgAccuracy.toFixed(1)}</div><div class="label">Average accuracy</div></div>
-      <div class="card panel kpi"><div class="big-num num">${a.blundersPerGame.toFixed(2)}</div><div class="label">Blunders per game · ${a.mistakesPerGame.toFixed(2)} mistakes</div></div>
+      <div class="card panel kpi"><div class="big-num num">${a.blundersPerGame.toFixed(2)}</div><div class="label">Blunders per game · ${a.mistakesPerGame.toFixed(2)} mistakes · ${a.missesPerGame.toFixed(2)} misses</div></div>
       <div class="card panel kpi"><div class="big-num num">${a.timeTrouble.withClock ? `${a.timeTrouble.pct.toFixed(0)}%` : '—'}</div><div class="label">${
           a.timeTrouble.withClock
             ? `of blunders made with under 30 s left (${a.timeTrouble.blunders} of ${a.timeTrouble.withClock})`

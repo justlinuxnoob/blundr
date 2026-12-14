@@ -520,10 +520,14 @@ cg-board square.from {
   letter-spacing: -0.03em;
   line-height: 1;
 }
-.acc-label-unused {
-  margin-top: 4px;
+.acc-sub {
+  margin-top: 6px;
   font-size: 11.5px;
   color: var(--text-3);
+}
+.acc-sub b {
+  color: var(--text-2);
+  font-weight: 600;
 }
 
 .counts {

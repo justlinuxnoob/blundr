@@ -1,4 +1,5 @@
-import { classifyMove, moveFacts, toMover, type ClassifyResult, type MoveFacts } from '../shared/classify';
+import { expectedPoints } from '../shared/analysis';
+import { brilliantNeeds, classifyMove, moveFacts, type ClassifyResult, type MoveFacts } from '../shared/classify';
 import { CLASSIFY } from '../shared/classify-config';
 import { terminalEval, toPositionEval } from '../shared/evaluate';
 import type { Color, PositionEval } from '../shared/types';
@@ -187,6 +188,8 @@ export class GameAnalysis {
     }
     if (i > 0) this.classify(i - 1);
     if (i < this.plies.length) this.classify(i);
+    // The move after next looks back at this position to spot a Miss.
+    if (i + 1 < this.plies.length) this.classify(i + 1);
     this.onChange();
   }
 
@@ -214,26 +217,26 @@ export class GameAnalysis {
     const pre = early ? this.quickEvals[k] : this.evals[k];
     const post = early ? this.quickEvals[k + 1] ?? this.evals[k + 1] : this.evals[k + 1];
     if (!pre || !post) return early;
-    const winBefore = toMover(pre.win, p.color);
-    const winAfter = toMover(post.win, p.color);
+    const rating = this.ratings[p.color];
+    const winBefore = expectedPoints(pre, p.color, rating);
+    const winAfter = expectedPoints(post, p.color, rating);
     const loss = Math.max(0, winBefore - winAfter);
-    const B = CLASSIFY.brilliant;
     const G = CLASSIFY.great;
 
-    const rating = this.ratings[p.color];
-    const needSac = rating !== undefined && rating < B.lowRatedBelow ? B.minSacrificeLowRated : B.minSacrifice;
-    if (facts.sacrifice >= needSac && loss <= (early ? CLASSIFY.goodMax : B.maxLoss)) return true;
+    const need = brilliantNeeds(rating, facts.sacrifice);
+    if (facts.sacrifice >= need.minSacrifice && loss <= (early ? Math.max(CLASSIFY.goodMax, need.maxLoss) + 0.02 : need.maxLoss)) return true;
 
     const isBest = pre.best === p.uci || (early && loss <= CLASSIFY.excellentMax);
     if (!isBest || winBefore < G.minWinBefore - (early ? 0.05 : 0)) return false;
     if (G.excludeCheckmates && facts.givesMate) return false;
+    if (G.excludeFreeCaptures && facts.freeCapture) return false;
     const prev = this.plies[k - 1];
     if (G.excludeRecaptures && prev?.captured && prev.to === p.uci.slice(2, 4)) return false;
     // Gap to the 2nd-best move, from the quick 2-line pass.
     const q = this.quickEvals[k];
     if (q?.second) {
-      const gap = toMover(q.win, p.color) - toMover(q.second.win, p.color);
-      if (gap < G.secondBestGap / 2) return false;
+      const gap = expectedPoints(q, p.color, rating) - expectedPoints(q.second, p.color, rating);
+      if (gap < G.turningPointGap / 2) return false;
     }
     return true;
   }
@@ -254,11 +257,12 @@ export class GameAnalysis {
       mover: p.color,
       pre,
       post,
+      prev: k > this.bookPlies ? this.evals[k - 1] : undefined,
       isBook: false,
       rating: this.ratings[p.color],
       lastMove: prev ? { to: prev.to, captured: prev.captured } : undefined,
       provisional,
-      facts: settled ? this.factsFor(k) : undefined,
+      facts: this.factsFor(k),
     });
     this.results[k] = { ...r, provisional };
   }

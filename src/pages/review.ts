@@ -15,7 +15,7 @@ import { CLASS_LABEL, CLASSIFICATIONS, formatEval } from '../shared/analysis';
 import { enrichFromApi } from '../shared/chesscom';
 import { getGame, getReview, putGame, saveReview } from '../shared/db';
 import { entryFromRecord } from '../shared/game-meta';
-import { assembleReview, movesFromResults, parseGame, totals, type ParsedGame } from '../engine/review-builder';
+import { assembleReview, movesFromResults, parseGame, ratingsOf, totals, type ParsedGame } from '../engine/review-builder';
 import { escapeHtml, formatDate, formatTimeControl, outcomeFor } from '../shared/format';
 import { CLASS_COLOR, ICON, classIcon } from '../shared/icons';
 import { clockData, formatClock, isTimeTrouble, keyMoments } from '../shared/moments';
@@ -186,7 +186,7 @@ async function analyze() {
     const a = new GameAnalysis(
       fens,
       plies.map((p) => ({ uci: p.uci, color: p.color, fenBefore: p.fenBefore, fenAfter: p.fenAfter, to: p.to, book: p.book, captured: p.captured })),
-      { white: game.white.rating, black: game.black.rating },
+      ratingsOf(game),
       pool,
       budget,
       scheduleSync,
@@ -245,7 +245,7 @@ function scheduleSync() {
 }
 
 function computeTotals() {
-  return totals(fens, evals, moves);
+  return totals(fens, evals, moves, ratingsOf(game));
 }
 
 async function finish() {
@@ -466,11 +466,12 @@ function renderOverview() {
     return;
   }
 
-  const { accuracy, counts } = computeTotals();
+  const { accuracy, counts, gameRating } = computeTotals();
   const acc = (c: Color) => `
     <div class="acc ${c}">
       <div class="acc-who"><span class="piece-chip ${c}"></span><span>${escapeHtml(game[c].name)}</span></div>
       <div class="acc-val num">${accuracy[c].toFixed(1)}</div>
+      ${gameRating[c] !== undefined ? `<div class="acc-sub" title="Estimated performance rating for this game, from accuracy and rating">Game rating <b class="num">${gameRating[c]}</b></div>` : ''}
     </div>`;
   const rows = CLASSIFICATIONS.map(
     (c) => `<div class="crow ${counts.white[c] + counts.black[c] === 0 ? 'zero' : ''}">
@@ -575,6 +576,7 @@ const PHRASE: Record<Classification, string> = {
   good: 'is a good move',
   inaccuracy: 'is an inaccuracy',
   mistake: 'is a mistake',
+  miss: 'is a miss',
   blunder: 'is a blunder',
 };
 
@@ -599,11 +601,11 @@ function renderInsight() {
     return;
   }
   const pre = evals[k]!;
-  const before = p.color === 'white' ? pre.win : 100 - pre.win;
+  const before = m.winBefore ?? (p.color === 'white' ? pre.win : 100 - pre.win);
   const after = before - m.winDrop;
   const meta: string[] = [];
   if (m.classification === 'book') meta.push(escapeHtml(opening ?? 'Opening theory'));
-  else if (['good', 'inaccuracy', 'mistake', 'blunder'].includes(m.classification))
+  else if (['good', 'inaccuracy', 'mistake', 'miss', 'blunder'].includes(m.classification))
     meta.push(`Win chance ${Math.round(before)}% → ${Math.round(after)}%`);
   else meta.push(`Win chance ${Math.round(Math.max(before, after))}%`);
   if (m.clockBefore !== undefined) meta.push(`${formatClock(m.timeSpent ?? 0)} spent · ${formatClock(m.clockLeft ?? 0)} left`);
@@ -756,7 +758,7 @@ function renderGraph() {
   const area = last >= 0 ? `${line}L${x(last).toFixed(1)},${H}L0,${H}Z` : '';
   const dots = moves
     .map((m, k) => {
-      if (!m || !['inaccuracy', 'mistake', 'blunder', 'brilliant', 'great'].includes(m.classification)) return '';
+      if (!m || !['inaccuracy', 'mistake', 'miss', 'blunder', 'brilliant', 'great'].includes(m.classification)) return '';
       const e = evals[k + 1]!;
       return `<circle cx="${x(k + 1)}" cy="${y(e.win)}" r="3.5" fill="${CLASS_COLOR[m.classification]}" stroke="#15151c" stroke-width="1.5"/>`;
     })

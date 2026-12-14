@@ -9,6 +9,7 @@ export const CLASS_COLOR: Record<Classification, string> = {
   good: '#7E97AD',
   inaccuracy: '#E9B53E',
   mistake: '#EE8A3A',
+  miss: '#F0646E',
   blunder: '#EB4D4B',
 };
 
@@ -24,6 +25,7 @@ const GLYPH: Record<Classification, string> = {
   good: '<path d="M6.2 10.4l2.5 2.5 5.1-5.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   inaccuracy: glyphText('?!', 10),
   mistake: glyphText('?', 12),
+  miss: '<path d="M6.8 6.8l6.4 6.4M13.2 6.8l-6.4 6.4" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>',
   blunder: glyphText('??', 10),
   book: '<path d="M5.6 6.2c1.6-.5 3.1-.3 4.4.6 1.3-.9 2.8-1.1 4.4-.6v7.6c-1.6-.5-3.1-.3-4.4.6-1.3-.9-2.8-1.1-4.4-.6z" fill="#fff"/><path d="M10 6.8v7.6" stroke="' + '#B39A7C' + '" stroke-width="1"/>',
 };

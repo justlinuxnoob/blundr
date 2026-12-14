@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import { emptyCounts, gameAccuracy, moveAccuracy } from '../shared/analysis';
+import { gameRating } from '../shared/game-rating';
 import { clockData } from '../shared/moments';
 import { lookupBook } from '../shared/openings';
 import type { Color, GameRecord, MoveReview, PositionEval, SavedReview } from '../shared/types';
@@ -72,6 +73,7 @@ export function movesFromResults(g: ParsedGame, results: (MoveResult | undefined
         fenBefore: p.fenBefore,
         fenAfter: p.fenAfter,
         winDrop: r.loss * 100,
+        winBefore: r.winBefore * 100,
         accuracy: moveAccuracy(r.winBefore * 100, r.winAfter * 100),
         classification: r.classification,
         clockBefore: clock?.before,
@@ -82,16 +84,29 @@ export function movesFromResults(g: ParsedGame, results: (MoveResult | undefined
   });
 }
 
-export function totals(fens: string[], evals: (PositionEval | undefined)[], moves: (MoveReview | undefined)[]) {
+export function totals(
+  fens: string[],
+  evals: (PositionEval | undefined)[],
+  moves: (MoveReview | undefined)[],
+  ratings: { white?: number; black?: number } = {},
+) {
   const firstMover: Color = fens[0].split(' ')[1] === 'w' ? 'white' : 'black';
-  const accuracy = gameAccuracy(
-    evals.map((e) => e!.win),
-    firstMover,
-  );
+  const accuracy = gameAccuracy(evals as PositionEval[], firstMover, ratings);
   const counts = { white: emptyCounts(), black: emptyCounts() };
-  for (const m of moves) if (m) counts[m.color][m.classification]++;
-  return { accuracy, counts };
+  const played = { white: 0, black: 0 };
+  for (const m of moves) {
+    if (!m) continue;
+    counts[m.color][m.classification]++;
+    if (m.classification !== 'book') played[m.color]++;
+  }
+  const gr = {
+    white: gameRating(accuracy.white, played.white, ratings.white),
+    black: gameRating(accuracy.black, played.black, ratings.black),
+  };
+  return { accuracy, counts, gameRating: gr };
 }
+
+export const ratingsOf = (rec: GameRecord) => ({ white: rec.white.rating, black: rec.black.rating });
 
 export function assembleReview(
   rec: GameRecord,
@@ -100,7 +115,7 @@ export function assembleReview(
   moves: (MoveReview | undefined)[],
   budgetLabel: string,
 ): SavedReview {
-  const { accuracy, counts } = totals(g.fens, evals, moves);
+  const { accuracy, counts, gameRating } = totals(g.fens, evals, moves, ratingsOf(rec));
   return {
     ...rec,
     reviewedAt: Date.now(),
@@ -111,6 +126,7 @@ export function assembleReview(
     moves: moves as MoveReview[],
     accuracy,
     counts,
+    gameRating,
     opening: g.opening,
   };
 }
@@ -124,7 +140,7 @@ export async function analyzeRecord(
 ): Promise<SavedReview | null> {
   const g = parseGame(rec);
   if (!g || !g.plies.length) return null;
-  const a = new GameAnalysis(g.fens, g.plies, { white: rec.white.rating, black: rec.black.rating }, pool, budget);
+  const a = new GameAnalysis(g.fens, g.plies, ratingsOf(rec), pool, budget);
   const watch = setInterval(() => signal?.cancelled && a.cancel(), 100);
   try {
     await a.run();

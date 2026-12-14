@@ -30,9 +30,9 @@ Blundr is a Chrome extension (Manifest V3). When a game on Chess.com ends, a car
 - **Game-end card** in the top-right corner of Chess.com with the result and a *Review game* button. Rendered in a Shadow DOM so Chess.com's styles can't break it. Hides itself after 20 seconds.
 - **Toolbar popup**: *Review this game* on a finished game page, otherwise *Review last game*. During a game it only says *Finish your game first*.
 - **Fast on any PC.** Stockfish 19 (WebAssembly, Lite NNUE) runs in several Web Workers in parallel. The eval graph, accuracy and mistakes appear within a few seconds, then the analysis refines in the background.
-- **Move classifications** using chess.com's published expected-points cutoffs: Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Blunder. Icons appear in the move list and on the board.
+- **Move classifications** using chess.com's published expected-points cutoffs on a rating-aware win-chance curve: Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder. Icons appear in the move list and on the board.
 - **Key moments**: the three biggest swings of the game in plain words, for example *"Move 23 Nxe5: Blunder, hangs the knight. Best was Nf5"*. Click one to jump there.
-- **Accuracy** per player (Lichess formula) and a count of each classification.
+- **Accuracy and game rating** per player (Lichess accuracy formula, rating-aware), and a count of each classification.
 - **Best move arrow and best line** for every move that wasn't the best.
 - **Eval bar and eval graph**. Click the graph to jump to a move.
 - **Time chart**: time spent on every move from the PGN clock data, with blunders made under 30 seconds left flagged as *Time trouble*.
@@ -45,7 +45,9 @@ Blundr is a Chrome extension (Manifest V3). When a game on Chess.com ends, a car
 
 ## How moves are classified
 
-All thresholds live in [`src/shared/classify-config.ts`](src/shared/classify-config.ts). Win chance is the Lichess win% model, expressed as expected points (0 to 1) for the player who moved. *Loss* is how much the played move gives up compared to the engine's best move.
+All thresholds live in [`src/shared/classify-config.ts`](src/shared/classify-config.ts). *Expected points* (0 to 1) are the mover's winning chances. *Loss* is how many expected points the played move gives up compared with the engine's best move.
+
+**Rating-aware win chance.** Chess.com says its expected points depend on the player's rating as well as the eval. Blundr starts from the Lichess win% curve, then makes it flatter for lower-rated players, using each player's rating from the PGN. The curve is the plain Lichess one at 2000+ (or when the rating is unknown) and drops to 0.7× its slope at 400. A +3 position is worth about 75% at 2000 but about 68% at 400, so the same eval swing costs a 600-rated player fewer expected points. A forced mate counts as ±1000 cp, the same ceiling Lichess uses.
 
 | Class | Rule |
 | --- | --- |
@@ -55,9 +57,43 @@ All thresholds live in [`src/shared/classify-config.ts`](src/shared/classify-con
 | Inaccuracy | 0.05 to 0.10 |
 | Mistake | 0.10 to 0.20 |
 | Blunder | More than 0.20 |
-| Great | The best move, and the second-best move is at least 0.10 worse (the only good move). Not awarded when the position was already lost, for checkmating moves, or for plain recaptures. |
-| Brilliant | A sound sacrifice. Best or near-best (loss ≤ 0.02); after the opponent's best captures are resolved by static exchange the player is down 2+ pawns (1+ below 1200 rating); win chance after the move ≥ 0.50; and the second-best move did not also leave the player completely winning. A sacrifice followed by forced mate within 6 moves always counts. |
+| Miss | Replaces Mistake/Blunder when the opponent's previous move handed you ≥ 0.10 expected points and your move gives back at least half of it. |
+| Great | The best move, when it matters, in one of two cases. (1) The only good move: the 2nd-best is ≥ 0.08 worse. (2) A turning point: the best move holds a position the 2nd-best would lose, or keeps one winning, with a gap of ≥ 0.06. Never for checkmating moves, plain recaptures, taking a piece that was simply hanging, already lost positions, or when the 2nd-best move still wins easily (about +6). |
+| Brilliant | A sound sacrifice, meeting all four conditions. (1) Best or near-best: loss ≤ 0.02. Below 1200 rating, a piece sacrifice may lose up to 0.10. (2) After the opponent's best capture is resolved by static exchange, the player is down 2+ pawns (1+ below 1200). (3) Win chance after the move ≥ 0.50. (4) The 2nd-best move did not also leave the player completely winning (about +6). A sacrifice followed by forced mate within 6 moves always counts. Castling and promotions are never sacrifices. A pawn that is merely left unguarded doesn't count: only the moved piece, or a minor piece's worth or more left hanging. |
 | Book | Early moves that follow a small built-in opening book |
+
+**Accuracy** is the Lichess formula: a volatility-weighted mean and a harmonic mean of per-move accuracies. Each move's accuracy uses the mover's rating-aware expected points.
+
+**Game rating** is a rough performance rating for one game. Accuracy maps to a rating along a fixed curve of typical accuracy per level (70% ≈ 950, 80% ≈ 1500, 90% ≈ 2300). The result is then pulled toward the player's real rating, more so in short games.
+
+### Calibration
+
+One 10-minute game at about 600 rating, compared with chess.com's Game Review (Normal strength). The game is not included in the repo.
+
+| | White (632) before → after | chess.com | Black (525) before → after | chess.com |
+| --- | --- | --- | --- | --- |
+| Accuracy | 69.8 → **73.8** | 72.3 | 57.0 → **63.5** | 64.2 |
+| Game rating | – → **1090** | 1050 | – → **670** | 700 |
+| Brilliant | 0 → **1** | 1 | 1 (a castling move) → **0** | 0 |
+| Great | 0 → **1** | 1 | 0 → 0 | 2 |
+| Mistake | 1 → 1 | 1 | 1 → 1 | 1 |
+| Miss | – → **1** | 1 | – → **2** | 2 |
+| Blunder | 2 → **1** | 1 | 3 → **1** | 1 |
+
+The test games barely move, because their ratings are unknown and so they use the plain Lichess curve:
+
+| Game | Before | After |
+| --- | --- | --- |
+| Opera Game | 98.2 / 85.7; 13.Rxd7 and 16.Qb8+ Brilliant; Great 4 / 0 | 98.2 / 85.9; same two Brilliants; Great 4 / 1 |
+| Kasparov–Topalov | 94.5 / 88.2; Brilliant 3 / 1; Great 5 / 12 | 94.2 / 88.2; Brilliant 2 / 1; Great 3 / 6 |
+
+A check on 20 more games at about 600 rating (not included in the repo) gives 7 Brilliants, about 1.6 Greats per game and about 2 Misses per game.
+
+To reproduce with your own games, run this (prints every classified move; nothing is saved):
+
+```bash
+CALIBRATE=1 CALIBRATE_PGN=/path/a.pgn,/path/b.pgn npx vitest run tests/calibrate.test.ts --silent=false
+```
 
 ## How the analysis works
 
@@ -158,6 +194,8 @@ The extension pages also set `'wasm-unsafe-eval'` in their CSP, which Chrome req
 - Piece set *cburnett* by Colin M.L. Burnett (CC BY-SA 3.0), shipped with chessground
 - [Inter](https://rsms.me/inter/) by Rasmus Andersson (SIL Open Font License)
 - Win% and accuracy formulas from [Lichess](https://lichess.org/page/accuracy); classification cutoffs from chess.com's published expected-points model
+- Classification ideas from [WintrChess](https://github.com/wintrcat/wintrchess) by wintrcat (GPL-3.0): no Great for taking a hanging piece, no Great or Brilliant when the 2nd-best move still wins easily, and no promotions as sacrifices
+- Brilliant-move ideas from [LiChess Tools](https://github.com/Siderite/lichessTools) by Siderite (TotalNoob69): judging "already winning" separately from the sacrifice, and only counting a real offer as a sacrifice
 
 Blundr is not affiliated with or endorsed by Chess.com.
 

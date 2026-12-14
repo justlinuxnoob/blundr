@@ -1,10 +1,39 @@
+import { RATING_CURVE } from './classify-config';
 import type { Classification, ClassCounts, Color, PositionEval } from './types';
 
 /** Lichess win% model: maps centipawns (White POV) to White's winning chances, 0..100. */
-export function winFromCp(cp: number): number {
+export function winFromCp(cp: number, scale = 1): number {
   const c = Math.max(-1000, Math.min(1000, cp));
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * c)) - 1);
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * scale * c)) - 1);
 }
+
+/**
+ * How steep the win-chance curve is for a player of this rating, relative to
+ * the Lichess curve (1 = Lichess). Lower-rated players convert advantages less
+ * reliably, so the same eval is worth fewer expected points and the same eval
+ * swing costs fewer. Linear between the two anchors in classify-config.
+ */
+export function ratingScale(rating?: number): number {
+  const { lowRating, lowScale, highRating } = RATING_CURVE;
+  if (rating === undefined || !Number.isFinite(rating)) return 1;
+  const t = Math.max(0, Math.min(1, (rating - lowRating) / (highRating - lowRating)));
+  return lowScale + (1 - lowScale) * t;
+}
+
+/**
+ * Expected points (0..1) for `color` in a position, for a player of `rating`.
+ * A forced mate counts as ±1000 cp, the same ceiling Lichess uses: about 97.5%
+ * on the Lichess curve, less for lower-rated players, who don't always convert.
+ */
+export function expectedPoints(e: Pick<PositionEval, 'win' | 'cp' | 'mate'>, color: Color, rating?: number): number {
+  const mateSign = e.mate === undefined ? 0 : e.mate !== 0 ? Math.sign(e.mate) : e.win > 50 ? 1 : e.win < 50 ? -1 : 0;
+  const cp = e.mate !== undefined ? MATE_CP * mateSign : e.cp;
+  const white = cp !== undefined ? winFromCp(cp, ratingScale(rating)) / 100 : e.win / 100;
+  return color === 'white' ? white : 1 - white;
+}
+
+/** Centipawn value of a forced mate in the expected-points curve (Lichess's ceiling). */
+export const MATE_CP = 1000;
 
 export function winFromScore(cp?: number, mate?: number): number {
   if (mate !== undefined) return mate > 0 ? 100 : mate < 0 ? 0 : 50;
@@ -27,6 +56,7 @@ export const CLASSIFICATIONS: Classification[] = [
   'book',
   'inaccuracy',
   'mistake',
+  'miss',
   'blunder',
 ];
 
@@ -39,11 +69,12 @@ export const CLASS_LABEL: Record<Classification, string> = {
   good: 'Good',
   inaccuracy: 'Inaccuracy',
   mistake: 'Mistake',
+  miss: 'Miss',
   blunder: 'Blunder',
 };
 
 export function emptyCounts(): ClassCounts {
-  return { brilliant: 0, great: 0, book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
+  return { brilliant: 0, great: 0, book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 };
 }
 
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -54,10 +85,16 @@ const stdDev = (xs: number[]) => {
 
 /**
  * Game accuracy per Lichess: the average of a volatility-weighted mean and a
- * harmonic mean of per-move accuracies.
- * `wins` are White win% for every position (length = moves + 1).
+ * harmonic mean of per-move accuracies. Each move's accuracy uses the mover's
+ * rating-aware expected points; the volatility weights use the plain Lichess
+ * curve (they describe the game, not a player).
  */
-export function gameAccuracy(wins: number[], firstMover: Color): { white: number; black: number } {
+export function gameAccuracy(
+  evals: Pick<PositionEval, 'win' | 'cp' | 'mate'>[],
+  firstMover: Color,
+  ratings: { white?: number; black?: number } = {},
+): { white: number; black: number } {
+  const wins = evals.map((e) => e.win);
   const moves = wins.length - 1;
   if (moves < 1) return { white: 0, black: 0 };
   const windowSize = Math.max(2, Math.min(8, Math.floor(moves / 10)));
@@ -71,8 +108,8 @@ export function gameAccuracy(wins: number[], firstMover: Color): { white: number
   const per: Record<Color, { acc: number[]; w: number[] }> = { white: { acc: [], w: [] }, black: { acc: [], w: [] } };
   for (let i = 0; i < moves; i++) {
     const color: Color = (i % 2 === 0) === (firstMover === 'white') ? 'white' : 'black';
-    const before = color === 'white' ? wins[i] : 100 - wins[i];
-    const after = color === 'white' ? wins[i + 1] : 100 - wins[i + 1];
+    const before = expectedPoints(evals[i], color, ratings[color]) * 100;
+    const after = expectedPoints(evals[i + 1], color, ratings[color]) * 100;
     per[color].acc.push(moveAccuracy(before, after));
     per[color].w.push(weights[i]);
   }

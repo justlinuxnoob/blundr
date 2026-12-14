@@ -6,12 +6,12 @@ export const OPERA =
   'e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#';
 
 /** The move with this SAN at this full-move number, with the positions around it. */
-export function operaMove(moveNo: number, san: string) {
+export function operaMove(moveNo: number, san: string, color?: 'w' | 'b') {
   const chess = new Chess();
   for (const m of OPERA.split(' ')) {
     const before = chess.fen();
     const mv = chess.move(m);
-    if (mv.san === san && Number(before.split(' ')[5]) === moveNo) {
+    if (mv.san === san && Number(before.split(' ')[5]) === moveNo && (!color || mv.color === color)) {
       return { fenBefore: before, fenAfter: chess.fen(), uci: mv.lan, mover: mv.color === 'w' ? ('white' as const) : ('black' as const) };
     }
   }

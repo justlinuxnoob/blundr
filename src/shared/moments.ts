@@ -124,7 +124,7 @@ export function keyMoments(
   count = 3,
 ): Moment[] {
   const candidates = moves
-    .filter((m) => m && ['inaccuracy', 'mistake', 'blunder'].includes(m.classification) && m.winDrop >= 5)
+    .filter((m) => m && ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(m.classification) && m.winDrop >= 5)
     .sort((a, b) => b.winDrop - a.winDrop)
     .slice(0, count);
   return candidates
@@ -133,7 +133,7 @@ export function keyMoments(
       const p = plies[k];
       const pre = evals[k];
       const post = evals[k + 1];
-      const winBefore = (p.color === 'white' ? pre.win : 100 - pre.win) / 100;
+      const winBefore = (m.winBefore ?? (p.color === 'white' ? pre.win : 100 - pre.win)) / 100;
       const winAfter = winBefore - m.winDrop / 100;
       const no = Number(p.fenBefore.split(' ')[5]);
       const best = pre.best ? sanOf(p.fenBefore, pre.best) : undefined;

@@ -10,6 +10,7 @@ export function reviewSummary(review: SavedReview): Record<Color, ColorSummary> 
       accuracy: review.accuracy[color],
       inaccuracies: 0,
       mistakes: 0,
+      misses: 0,
       blunders: 0,
       blundersByPhase: { opening: 0, middlegame: 0, endgame: 0 },
       timeTroubleBlunders: 0,
@@ -19,6 +20,7 @@ export function reviewSummary(review: SavedReview): Record<Color, ColorSummary> 
       if (m.color !== color) continue;
       if (m.classification === 'inaccuracy') s.inaccuracies++;
       if (m.classification === 'mistake') s.mistakes++;
+      if (m.classification === 'miss') s.misses = (s.misses ?? 0) + 1;
       if (m.classification !== 'blunder') continue;
       s.blunders++;
       s.blundersByPhase[phaseOf(m.fenBefore, m.ply - 1)]++;
@@ -140,6 +142,7 @@ export interface AnalyzedStats {
   avgAccuracy: number;
   blundersPerGame: number;
   mistakesPerGame: number;
+  missesPerGame: number;
   blundersByPhase: Record<Phase, number>;
   blunders: number;
   timeTrouble: { blunders: number; withClock: number; pct: number };
@@ -153,16 +156,19 @@ export function analyzedStats(games: GameEntry[]): AnalyzedStats {
     avgAccuracy: 0,
     blundersPerGame: 0,
     mistakesPerGame: 0,
+    missesPerGame: 0,
     blundersByPhase: { opening: 0, middlegame: 0, endgame: 0 },
     blunders: 0,
     timeTrouble: { blunders: 0, withClock: 0, pct: 0 },
   };
   let mistakes = 0;
+  let misses = 0;
   for (const g of done) {
     const s = g.summary![g.userColor!];
     out.accuracy.push({ t: g.endedAt, value: s.accuracy });
     out.blunders += s.blunders;
     mistakes += s.mistakes;
+    misses += s.misses ?? 0;
     for (const p of ['opening', 'middlegame', 'endgame'] as Phase[]) out.blundersByPhase[p] += s.blundersByPhase[p];
     out.timeTrouble.blunders += s.timeTroubleBlunders;
     out.timeTrouble.withClock += s.blundersWithClock;
@@ -171,6 +177,7 @@ export function analyzedStats(games: GameEntry[]): AnalyzedStats {
     out.avgAccuracy = out.accuracy.reduce((a, b) => a + b.value, 0) / done.length;
     out.blundersPerGame = out.blunders / done.length;
     out.mistakesPerGame = mistakes / done.length;
+    out.missesPerGame = misses / done.length;
   }
   out.timeTrouble.pct = pct(out.timeTrouble.blunders, out.timeTrouble.withClock);
   return out;
