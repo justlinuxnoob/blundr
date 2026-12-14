@@ -176,6 +176,11 @@ export class Engine {
     });
   }
 
+  /** Ends the current search early; its result still arrives (with what was found so far). */
+  stop() {
+    this.send('stop');
+  }
+
   terminate() {
     this.handlers.clear();
     this.transport.terminate();

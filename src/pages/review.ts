@@ -10,8 +10,12 @@ import type { DrawShape } from 'chessground/draw';
 import { Chess } from 'chess.js';
 import { GameAnalysis } from '../engine/analyzer';
 import { BUDGETS, ENGINE_URL, Engine } from '../engine/engine';
+import { QuickEval } from '../engine/quick-eval';
 import { EnginePool, defaultWorkerCount } from '../engine/pool';
 import { CLASS_LABEL, CLASSIFICATIONS, formatEval } from '../shared/analysis';
+import { classifyMove, type ClassifyResult } from '../shared/classify';
+import { terminalEval, toPositionEval } from '../shared/evaluate';
+import { VariationTree, isMain, isPromotion, legalDests, type Cursor, type VarNode } from '../shared/variations';
 import { enrichFromApi } from '../shared/chesscom';
 import { getGame, getReview, putGame, saveReview } from '../shared/db';
 import { entryFromRecord } from '../shared/game-meta';
@@ -65,6 +69,14 @@ let started = false;
 let blocked = false;
 let analysisError: string | null = null;
 let reviewLabel = 'Normal';
+/* Exploring: moves the user plays on the board. */
+let tree: VariationTree;
+let cursor: Cursor = { main: 0 };
+/** Quick-check evals of explored positions, by FEN. */
+const fenEvals = new Map<string, PositionEval>();
+const varResults = new Map<number, ClassifyResult>();
+let quick: QuickEval | null = null;
+let checking = -1;
 
 /* ============================== Boot ============================== */
 
@@ -78,6 +90,8 @@ void (async () => {
     if (playing) {
       blocked = true;
       stopEngine();
+      quick?.terminate();
+      quick = null;
       app.innerHTML = blockedHtml();
     } else if (blocked) {
       location.reload();
@@ -147,6 +161,7 @@ function loadGame(rec: GameRecord): boolean {
   clocks = g.clocks;
   evals = new Array(fens.length).fill(undefined);
   moves = new Array(plies.length).fill(undefined);
+  tree = new VariationTree(fens, plies);
   return true;
 }
 
@@ -274,7 +289,7 @@ function mount() {
       <div class="player" id="p-top"></div>
       <div class="board-row">
         <div class="evalbar" id="evalbar"><div class="fill"></div><span class="label"></span></div>
-        <div class="board-wrap" id="board-wrap"><div id="board" class="board"></div><div class="badge" id="badge"></div></div>
+        <div class="board-wrap" id="board-wrap"><div id="board" class="board"></div><div class="badge" id="badge"></div><div class="promo cg-wrap" id="promo" hidden></div></div>
       </div>
       <div class="player" id="p-bottom"></div>
       <div class="chart graph" id="graph"></div>
@@ -303,6 +318,7 @@ function mount() {
         <button class="btn icon ghost" data-go="next" title="Next (→)">${ICON.next}</button>
         <button class="btn icon ghost" data-go="last" title="Last move (End)">${ICON.last}</button>
         <span class="sep"></span>
+        <button class="btn ghost small-btn back-game" id="back-game" title="Back to the game (Esc)" hidden>Back to game</button>
         <button class="btn icon ghost" id="flip" title="Flip board (F)">${ICON.flip}</button>
       </div>
     </aside>
@@ -311,9 +327,12 @@ function mount() {
   cg = Chessground(document.getElementById('board')!, {
     fen: fens[0],
     orientation,
-    viewOnly: true,
     coordinates: true,
     animation: { enabled: true, duration: 180 },
+    movable: { free: false, showDests: true, events: { after: (orig, dest) => onBoardMove(orig, dest) } },
+    draggable: { enabled: true, showGhost: true },
+    premovable: { enabled: false },
+    selectable: { enabled: true },
     highlight: { lastMove: true, check: true },
     drawable: {
       enabled: false,
@@ -325,14 +344,19 @@ function mount() {
   app.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) =>
     b.addEventListener('click', () => {
       const g = b.dataset.go;
-      go(g === 'first' ? 0 : g === 'last' ? plies.length : current + (g === 'next' ? 1 : -1));
+      if (g === 'first') go(0);
+      else if (g === 'last') go(plies.length);
+      else setCursor(g === 'next' ? tree.next(cursor) : tree.prev(cursor));
     }),
   );
   app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
     b.addEventListener('click', () => setTab(b.dataset.tab as Tab)),
   );
   document.getElementById('flip')!.addEventListener('click', flip);
+  document.getElementById('back-game')!.addEventListener('click', backToGame);
   document.getElementById('moves')!.addEventListener('click', (e) => {
+    const v = (e.target as HTMLElement).closest<HTMLElement>('[data-node]');
+    if (v) return setCursor({ node: Number(v.dataset.node) });
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ply]');
     if (b) go(Number(b.dataset.ply));
   });
@@ -368,8 +392,11 @@ function setTab(t: Tab) {
 function onKey(e: KeyboardEvent) {
   if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
   const map: Record<string, () => void> = {
-    ArrowLeft: () => go(current - 1),
-    ArrowRight: () => go(current + 1),
+    ArrowLeft: () => setCursor(tree.prev(cursor)),
+    ArrowRight: () => setCursor(tree.next(cursor)),
+    Escape: () => {
+      if (!hidePromo() && !isMain(cursor)) backToGame();
+    },
     ArrowUp: () => go(0),
     ArrowDown: () => go(plies.length),
     Home: () => go(0),
@@ -521,24 +548,74 @@ function renderProgress(evaluated: number) {
 function renderMoveList() {
   const el = document.getElementById('moves');
   if (!el) return;
-  let html = '';
+  // Variations go under the row of the move they branch from.
+  const branchesAfter = (a: number, b: number) => {
+    let out = '';
+    for (let pos = a + 1; pos <= b + 1; pos++) out += variationsHtml(pos);
+    return out;
+  };
+  let html = variationsHtml(0);
+  let rowStart = 0;
   for (let k = 0; k < plies.length; k++) {
     const p = plies[k];
     if (p.color === 'white' || k === 0) {
-      if (k > 0) html += '</div>';
+      if (k > 0) html += '</div>' + branchesAfter(rowStart, k - 1);
+      rowStart = k;
       html += `<div class="row"><span class="no num">${p.fenBefore.split(' ')[5]}.</span>`;
       if (p.color === 'black') html += '<span class="mv empty">…</span>';
     }
     html += `<button class="mv" data-ply="${k + 1}"><span class="ic"></span><span class="san">${escapeHtml(p.san)}</span></button>`;
   }
-  if (plies.length) html += '</div>';
+  if (plies.length) html += '</div>' + branchesAfter(rowStart, plies.length - 1);
   if (game.result !== '*')
     html += `<div class="result-row">${resultText()}${game.termination ? `<span>${escapeHtml(game.termination)}</span>` : ''}</div>`;
   el.innerHTML = html || '<div class="muted small" style="padding:12px">No moves</div>';
   updateMoveCells();
 }
 
+/** The variations starting from main-line position `pos`, as indented lines (nested ones indented further). */
+function variationsHtml(pos: number): string {
+  const out: string[] = [];
+  const blocks = (ids: number[], depth: number) => {
+    for (const id of ids) {
+      let line: VarNode[] = [];
+      const flush = () => {
+        if (line.length) out.push(`<div class="var" style="--d:${depth}">${line.map((n, i) => varMoveHtml(n, i === 0)).join('')}</div>`);
+        line = [];
+      };
+      let n = tree.nodes.get(id);
+      while (n) {
+        line.push(n);
+        const [main, ...alts] = n.children;
+        if (alts.length) {
+          flush();
+          blocks(alts, depth + 1);
+        }
+        n = main !== undefined ? tree.nodes.get(main) : undefined;
+      }
+      flush();
+    }
+  };
+  blocks(tree.branches.get(pos) ?? [], 0);
+  return out.join('');
+}
+
+function varMoveHtml(n: VarNode, first: boolean): string {
+  const no = n.color === 'white' ? `${n.moveNo}.` : first ? `${n.moveNo}…` : '';
+  return `<button class="mv vmv" data-node="${n.id}"><span class="ic"></span><span class="san">${no ? `<i class="vno num">${no}</i>` : ''}${escapeHtml(n.san)}</span></button>`;
+}
+
 function updateMoveCells() {
+  document.querySelectorAll<HTMLElement>('#moves .mv[data-node]').forEach((b) => {
+    const id = Number(b.dataset.node);
+    const cls = varResults.get(id)?.classification;
+    const state = cls ?? (checking === id ? 'pending' : '');
+    const ic = b.querySelector('.ic')!;
+    if (ic.getAttribute('data-c') === state) return;
+    ic.setAttribute('data-c', state);
+    ic.innerHTML = cls ? classIcon(cls, 14) : state === 'pending' ? '<span class="ic-pending"></span>' : '';
+    b.dataset.c = cls ?? '';
+  });
   document.querySelectorAll<HTMLElement>('#moves .mv[data-ply]').forEach((b) => {
     const m = moves[Number(b.dataset.ply) - 1];
     const ic = b.querySelector('.ic')!;
@@ -585,6 +662,7 @@ const NO_ARROW: Classification[] = ['best', 'book', 'brilliant', 'great'];
 function renderInsight() {
   const el = document.getElementById('insight');
   if (!el) return;
+  if (!isMain(cursor)) return renderVariationInsight(el, tree.nodes.get(cursor.node)!);
   const ev = evals[current];
   const evalChip = ev ? `<span class="eval-chip num ${ev.win >= 50 ? 'w' : 'b'}">${formatEval(ev)}</span>` : '';
   if (current === 0) {
@@ -627,41 +705,85 @@ function renderInsight() {
     <p class="muted small num">${meta.join(' · ')}${isTimeTrouble(m) ? ' <span class="tt">Time trouble</span>' : ''}</p>${body}`;
 }
 
+function renderVariationInsight(el: HTMLElement, n: VarNode) {
+  const ev = evalAt({ node: n.id });
+  const evalChip = ev ? `<span class="eval-chip num ${ev.win >= 50 ? 'w' : 'b'}">${formatEval(ev)}</span>` : '';
+  const label = `${n.moveNo}${n.color === 'white' ? '.' : '…'} ${n.san}`;
+  const r = varResults.get(n.id);
+  const from = tree.root({ node: n.id });
+  const origin = from === 0 ? 'the start' : moveLabel(from - 1);
+  if (!r) {
+    const status = settings.exploreEval ? (checking === n.id ? '<span class="shimmer">Evaluating…</span>' : '') : '';
+    el.innerHTML = `<div class="ins-title"><span class="ins-text"><b>${escapeHtml(label)}</b></span>${evalChip}</div>
+      <p class="muted small">Variation from ${escapeHtml(origin)}${status ? ` · ${status}` : ''}</p>`;
+    return;
+  }
+  const c = r.classification;
+  const meta = ['good', 'inaccuracy', 'mistake', 'miss', 'blunder'].includes(c)
+    ? `Win chance ${Math.round(r.winBefore * 100)}% → ${Math.round(r.winAfter * 100)}%`
+    : `Win chance ${Math.round(Math.max(r.winBefore, r.winAfter) * 100)}%`;
+  const pre = evalAt(n.parent);
+  let body = '';
+  if (!NO_ARROW.includes(c) && pre?.best && pre.best !== n.uci) {
+    const line = sanLine(n.fenBefore, pre.pv.length ? pre.pv : [pre.best], 4);
+    if (line.length)
+      body = `<div class="best-line"><div class="bl-head">Best was <b>${escapeHtml(line[0].san)}</b><span class="muted num">${formatEval(pre)}</span></div>
+        <div class="chips">${line.map((x, i) => `<span class="chip ${i === 0 ? 'first' : ''}">${x.no ? `<i>${x.no}</i>` : ''}${escapeHtml(x.san)}</span>`).join('')}</div></div>`;
+  }
+  el.innerHTML = `<div class="ins-title" style="--c:${CLASS_COLOR[c]}">${classIcon(c, 22)}
+      <span class="ins-text"><b>${escapeHtml(label)}</b> <span class="ccol">${PHRASE[c]}</span></span>${evalChip}</div>
+    <p class="muted small num">Variation from ${escapeHtml(origin)} · ${meta}</p>${body}`;
+}
+
 function update() {
   if (!cg) return;
-  const fen = fens[current];
+  const node = tree.node(cursor);
+  const fen = tree.fen(cursor);
   const k = current - 1;
-  const p = k >= 0 ? plies[k] : undefined;
-  const m = k >= 0 ? moves[k] : undefined;
+  // The move that led here: a game move or a variation move, with its class and the eval before it.
+  let last: { from: Key; to: Key; uci: string } | undefined;
+  let cls: Classification | undefined;
+  let pre: PositionEval | undefined;
+  if (node) {
+    last = { from: node.from as Key, to: node.to as Key, uci: node.uci };
+    cls = varResults.get(node.id)?.classification;
+    pre = evalAt(node.parent);
+  } else if (k >= 0) {
+    last = { from: plies[k].from, to: plies[k].to, uci: plies[k].uci };
+    cls = moves[k]?.classification;
+    pre = evals[k];
+  }
   const chess = new Chess(fen);
   const turn: Color = chess.turn() === 'w' ? 'white' : 'black';
 
   const custom = new Map<Key, string>();
-  if (p && m) {
-    custom.set(p.from, `cls-${m.classification} from`);
-    custom.set(p.to, `cls-${m.classification}`);
+  if (last && cls) {
+    custom.set(last.from, `cls-${cls} from`);
+    custom.set(last.to, `cls-${cls}`);
   }
   cg.set({
     fen,
     turnColor: turn,
     check: chess.inCheck() ? turn : false,
-    lastMove: p ? [p.from, p.to] : undefined,
-    highlight: { lastMove: !m, check: true, custom },
+    lastMove: last ? [last.from, last.to] : undefined,
+    highlight: { lastMove: !cls, check: true, custom },
+    movable: { color: turn, dests: legalDests(fen) as Map<Key, Key[]> },
   });
 
   const shapes: DrawShape[] = [];
-  const pre = k >= 0 ? evals[k] : undefined;
-  if (p && m && pre?.best && !NO_ARROW.includes(m.classification) && pre.best !== p.uci) {
+  if (last && cls && pre?.best && !NO_ARROW.includes(cls) && pre.best !== last.uci) {
     shapes.push({ orig: pre.best.slice(0, 2) as Key, dest: pre.best.slice(2, 4) as Key, brush: 'best' });
   }
   cg.setAutoShapes(shapes);
 
-  renderBadge(p, m);
+  renderBadge(last?.to, cls);
   renderEvalBar();
   renderInsight();
 
   document.querySelectorAll('#moves .mv.active').forEach((b) => b.classList.remove('active'));
-  document.querySelector(`#moves .mv[data-ply="${current}"]`)?.classList.add('active');
+  document.querySelector(node ? `#moves .mv[data-node="${node.id}"]` : `#moves .mv[data-ply="${current}"]`)?.classList.add('active');
+  const back = document.getElementById('back-game');
+  if (back) back.hidden = !node;
   scrollActiveMove();
   updateChartCursors();
 }
@@ -679,28 +801,28 @@ function scrollActiveMove() {
   if (r.top < lr.top + 4 || r.bottom > lr.bottom - 4) list.scrollTop += r.top - lr.top - lr.height / 2 + r.height / 2;
 }
 
-function renderBadge(p?: Ply, m?: MoveReview) {
+function renderBadge(to?: string, cls?: Classification) {
   const badge = document.getElementById('badge')!;
-  if (!p || !m) {
+  if (!to || !cls) {
     badge.innerHTML = '';
     return;
   }
   const size = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--board')) || 560;
   const s = size / 8;
-  const file = p.to.charCodeAt(0) - 97;
-  const rank = Number(p.to[1]) - 1;
+  const file = to.charCodeAt(0) - 97;
+  const rank = Number(to[1]) - 1;
   const x = orientation === 'white' ? file * s : (7 - file) * s;
   const y = orientation === 'white' ? (7 - rank) * s : rank * s;
   const d = Math.round(s * 0.42);
   const left = Math.min(x + s - d * 0.62, size - d * 0.85);
   const top = Math.max(y - d * 0.38, -d * 0.2);
-  badge.innerHTML = `<div class="badge-icon" style="left:${left}px;top:${top}px;width:${d}px;height:${d}px">${classIcon(m.classification, d)}</div>`;
+  badge.innerHTML = `<div class="badge-icon" style="left:${left}px;top:${top}px;width:${d}px;height:${d}px">${classIcon(cls, d)}</div>`;
 }
 
 function renderEvalBar() {
   const bar = document.getElementById('evalbar');
   if (!bar) return;
-  const ev = evals[current];
+  const ev = evalAt(cursor);
   const win = ev?.win ?? 50;
   bar.classList.toggle('flipped', orientation === 'black');
   bar.classList.toggle('pending', !ev);
@@ -848,7 +970,128 @@ function updateChartCursors(hoverIn?: string) {
 /* ============================== Navigation ============================== */
 
 function go(ply: number, showMoves = true) {
-  current = Math.max(0, Math.min(plies.length, ply));
+  setCursor({ main: Math.max(0, Math.min(plies.length, ply)) }, showMoves);
+}
+
+function setCursor(c: Cursor, showMoves = true) {
+  hidePromo();
+  cursor = c;
+  current = isMain(c) ? c.main : tree.root(c);
   if (showMoves && tab !== 'moves') setTab('moves');
   update();
+}
+
+function backToGame() {
+  go(tree.root(cursor));
+}
+
+/* ============================== Exploring ============================== */
+
+/** The best eval we have for a position: the game analysis, a quick check, or a finished game. */
+function evalAt(c: Cursor): PositionEval | undefined {
+  const fen = tree.fen(c);
+  if (isMain(c) && evals[c.main]) return evals[c.main];
+  return fenEvals.get(fen) ?? cachedTerminal(fen);
+}
+
+function cachedTerminal(fen: string): PositionEval | undefined {
+  const t = terminalEval(fen);
+  if (t) fenEvals.set(fen, t);
+  return t ?? undefined;
+}
+
+function onBoardMove(orig: Key, dest: Key) {
+  const fen = tree.fen(cursor);
+  if (isPromotion(fen, orig, dest)) return showPromo(orig, dest);
+  playMove(orig + dest);
+}
+
+function playMove(uci: string) {
+  const next = tree.play(cursor, uci);
+  if (!next) return update();
+  const isNew = !isMain(next) && !document.querySelector(`#moves [data-node="${next.node}"]`);
+  if (isNew) renderMoveList();
+  setCursor(next);
+  if (isMain(next)) quick?.cancel();
+  else void checkNode(next.node);
+}
+
+/** Quick engine check of a variation move. Never blocks: a newer move cancels it. */
+async function checkNode(id: number) {
+  if (varResults.has(id)) return;
+  if (!settings.exploreEval) return quick?.cancel();
+  const n = tree.nodes.get(id)!;
+  const need = [n.parent, { node: id } as Cursor].filter((c) => !evalAt(c)).map((c) => tree.fen(c));
+  if (!need.length) return classifyExplored();
+  quick ??= new QuickEval(() => new Engine(chrome.runtime.getURL(ENGINE_URL)));
+  checking = id;
+  updateMoveCells();
+  if (!isMain(cursor) && cursor.node === id) renderInsight();
+  const res = await quick.evaluate(need);
+  if (checking === id) checking = -1;
+  if (!res || blocked) return updateMoveCells();
+  need.forEach((fen, i) => fenEvals.set(fen, toPositionEval(fen, res[i])));
+  classifyExplored();
+}
+
+/** Classifies every variation move whose positions are evaluated now. */
+function classifyExplored() {
+  for (const n of tree.nodes.values()) {
+    if (varResults.has(n.id)) continue;
+    const pre = evalAt(n.parent);
+    const post = evalAt({ node: n.id });
+    if (!pre || !post) continue;
+    const before = isMain(n.parent) ? (n.parent.main > 0 ? ({ main: n.parent.main - 1 } as Cursor) : undefined) : tree.prev(n.parent);
+    const last = isMain(n.parent) ? plies[n.parent.main - 1] : tree.nodes.get(n.parent.node);
+    varResults.set(
+      n.id,
+      classifyMove({
+        fenBefore: n.fenBefore,
+        uci: n.uci,
+        mover: n.color,
+        pre,
+        post,
+        prev: before ? evalAt(before) : undefined,
+        isBook: false,
+        rating: game[n.color].rating,
+        lastMove: last ? { to: last.to, captured: last.captured } : undefined,
+      }),
+    );
+  }
+  updateMoveCells();
+  update();
+}
+
+/* Promotion picker */
+
+let promoMove: { from: string; to: string } | null = null;
+
+function showPromo(from: string, to: string) {
+  const el = document.getElementById('promo')!;
+  const color = new Chess(tree.fen(cursor)).turn() === 'w' ? 'white' : 'black';
+  const file = to.charCodeAt(0) - 97;
+  const col = orientation === 'white' ? file : 7 - file;
+  const top = (orientation === 'white') === (color === 'white');
+  promoMove = { from, to };
+  el.innerHTML = `<div class="promo-col" style="left:${col * 12.5}%;${top ? 'top:0' : 'bottom:0;flex-direction:column-reverse'}">
+    ${(['q', 'n', 'r', 'b'] as const)
+      .map((r) => `<button data-promo="${r}" title="${{ q: 'Queen', n: 'Knight', r: 'Rook', b: 'Bishop' }[r]}"><piece class="${{ q: 'queen', n: 'knight', r: 'rook', b: 'bishop' }[r]} ${color}"></piece></button>`)
+      .join('')}</div>`;
+  el.hidden = false;
+  el.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-promo]');
+    const m = promoMove;
+    hidePromo();
+    if (b && m) playMove(m.from + m.to + b.dataset.promo);
+    else update();
+  };
+}
+
+/** Closes the picker; true if it was open. */
+function hidePromo(): boolean {
+  const el = document.getElementById('promo');
+  if (!el || el.hidden) return false;
+  el.hidden = true;
+  promoMove = null;
+  return true;
 }

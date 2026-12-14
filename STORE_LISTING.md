@@ -19,9 +19,10 @@ Blundr gives you a full engine review of every game, for free.
 When a game ends on Chess.com, a card slides in from the corner. Click Review game and Blundr opens a review in a new tab, analyzed by Stockfish 19 running right in your browser.
 
 WHAT YOU GET
-• Every move classified: Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Blunder
+• Every move classified: Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder, judged against the player's rating
 • Key moments: the three biggest turning points of the game, explained in one line each
-• Accuracy for both players and a count of every move type
+• Accuracy and a game rating for both players, and a count of every move type
+• Try your own ideas: play any move on the board and Blundr checks it in about a second, as a variation next to the game
 • The best move as an arrow, plus the engine's best line, for every move you could have played better
 • Eval bar and eval graph; click the graph to jump to any move
 • Time chart showing how long each move took, with blunders in time trouble flagged

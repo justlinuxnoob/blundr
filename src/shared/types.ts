@@ -95,6 +95,8 @@ export type BoardTheme = 'slate' | 'walnut' | 'sage';
 
 export interface Settings {
   autoPopup: boolean;
+  /** Run a quick engine check on moves played on the review board. */
+  exploreEval: boolean;
   depth: DepthSetting;
   boardTheme: BoardTheme;
 }

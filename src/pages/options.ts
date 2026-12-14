@@ -30,6 +30,11 @@ async function render() {
         <label class="switch"><input type="checkbox" id="autoPopup" ${settings.autoPopup ? 'checked' : ''}><span class="track"></span></label>
       </div>
 
+      <div class="section">
+        <div><h3>Evaluate my moves when exploring</h3><p>When you play your own moves on the review board, check each one with the engine for about a second.</p></div>
+        <label class="switch"><input type="checkbox" id="exploreEval" ${settings.exploreEval ? 'checked' : ''}><span class="track"></span></label>
+      </div>
+
       <div class="section stack">
         <div><h3>Analysis depth</h3><p>Deeper analysis is more precise and takes longer. Applies to new reviews.</p></div>
         <div class="segmented" role="radiogroup">
@@ -65,6 +70,10 @@ async function render() {
 
   document.getElementById('autoPopup')!.addEventListener('change', async (e) => {
     await saveSettings({ autoPopup: (e.target as HTMLInputElement).checked });
+    toast('Saved');
+  });
+  document.getElementById('exploreEval')!.addEventListener('change', async (e) => {
+    await saveSettings({ exploreEval: (e.target as HTMLInputElement).checked });
     toast('Saved');
   });
   app.querySelectorAll<HTMLElement>('[data-depth]').forEach((b) =>

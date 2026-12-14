@@ -40,8 +40,10 @@ Blundr is a Chrome extension (Manifest V3). When a game on Chess.com ends, a car
 - **My games**: every game in one list, with filters for time control, result and analyzed/not analyzed, plus opponent search. Stays fast with thousands of games. Opening a game analyzes it on the spot; reviews reopen instantly.
 - **Analyze all**: analyzes imported games in the background, newest first, on at most half your CPU cores. Pause and resume any time. It continues where it left off the next time you open My games.
 - **Stats**: rating over time per time control, win/draw/loss overall and by color, and your openings with win rates (best and worst highlighted). From analyzed games: accuracy over time, blunders per game and by game phase, and how many blunders happen in time trouble. Filter by time control and period.
-- **Settings**: game-end card on/off, analysis strength (Normal or Deep), board theme, delete all saved games.
-- **Keyboard**: `←` `→` step through moves, `Home` / `End` jump, `F` flips the board.
+- **Explore on the board**: play any legal move on the review board, by dragging or clicking, with a picker for promotions. A move that differs from the game starts a variation. It is shown indented under the move it branches from and can branch again. Click any move to jump there. **Back to game** (or `Esc`) returns to the game.
+- **Quick check of your moves**: each move you play gets about one second of engine time on one worker. That updates the eval bar and gives the move a classification icon, with the best move if yours wasn't. It never blocks the board: a new move cancels the check in progress. It can be turned off in Settings.
+- **Settings**: game-end card on/off, evaluate moves when exploring, analysis strength (Normal or Deep), board theme, delete all saved games.
+- **Keyboard**: `←` `→` step through the current line (game or variation), `Home` / `End` jump, `Esc` back to the game, `F` flips the board.
 
 ## How moves are classified
 
@@ -158,9 +160,9 @@ src/
   manifest.json
   background.ts          service worker: tracks games in progress, stores finished games, opens reviews
   content/               Chess.com content script: game-state detection, page reading, game-end card
-  engine/                Stockfish wrapper (UCI), worker pool, progressive analyzer
+  engine/                Stockfish wrapper (UCI), worker pool, progressive analyzer, quick check for explored moves
   pages/                 popup, review, My games, Stats, settings
-  shared/                storage, IndexedDB, Chess.com API, importer, stats, classification, key moments, clocks, opening book
+  shared/                storage, IndexedDB, Chess.com API, importer, stats, classification, key moments, clocks, opening book, variation tree
 tests/                   Vitest tests
 ```
 

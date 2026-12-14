@@ -699,7 +699,7 @@ kbd {
   align-items: center;
   gap: 2px;
 }
-.row:nth-child(odd) {
+.row:nth-child(odd of .row) {
   background: rgba(255, 255, 255, 0.018);
   border-radius: 6px;
 }
@@ -754,8 +754,83 @@ kbd {
 .mv[data-c='mistake'] .san {
   color: #f59d55;
 }
-.mv[data-c='blunder'] .san {
+.mv[data-c='blunder'] .san,
+.mv[data-c='miss'] .san {
   color: #ff6f6d;
+}
+
+/* variations: moves played on the board, under the move they branch from */
+.var {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 2px;
+  margin: 2px 0 4px calc(22px + var(--d, 0) * 14px);
+  padding: 2px 4px;
+  border-left: 2px solid var(--border-2);
+}
+.var .mv {
+  height: 26px;
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.var .mv.active {
+  color: var(--text);
+}
+.vno {
+  font-style: normal;
+  color: var(--text-3);
+  margin-right: 3px;
+}
+.ic-pending {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-3);
+  border-top-color: transparent;
+  animation: spin 0.8s linear infinite;
+}
+.back-game[hidden] {
+  display: none;
+}
+
+/* promotion picker */
+.promo {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background: rgba(10, 10, 14, 0.45);
+}
+.promo[hidden] {
+  display: none;
+}
+.promo-col {
+  position: absolute;
+  width: 12.5%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.promo-col button {
+  aspect-ratio: 1;
+  border: 0;
+  padding: 6%;
+  background: transparent;
+  cursor: pointer;
+}
+.promo-col button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.promo piece {
+  position: static;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 .result-row {
   display: flex;

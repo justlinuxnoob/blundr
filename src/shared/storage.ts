@@ -2,6 +2,7 @@ import type { GameRecord, Settings } from './types';
 
 export const DEFAULT_SETTINGS: Settings = {
   autoPopup: true,
+  exploreEval: true,
   depth: 'normal',
   boardTheme: 'slate',
 };
