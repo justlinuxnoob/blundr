@@ -5,7 +5,7 @@ import { getSettings } from '../shared/storage';
 import type { GameRecord, Message, PageState } from '../shared/types';
 
 /*
- * Afterboard content script. It never evaluates positions. It only watches
+ * Blundr content script. It never evaluates positions. It only watches
  * whether a game is in progress or over, and after the result is final it
  * offers a review that opens in a separate extension tab.
  */

@@ -100,13 +100,47 @@ export function scrapePlayers(): { top?: PlayerInfo; bottom?: PlayerInfo } {
   return { top: info(sorted[0]), bottom: sorted.length > 1 ? info(sorted[sorted.length - 1]) : undefined };
 }
 
+const NAME_RE = /^[A-Za-z0-9_-]{3,25}$/;
+
+/**
+ * The Chess.com username of whoever is logged in, if the page shows it.
+ * Only names that match one of this game's players are accepted, so a wrong
+ * guess can never label the opponent as "you". Guests get undefined.
+ */
+export function detectAccount(players: string[]): string | undefined {
+  const wanted = new Map(players.filter(Boolean).map((p) => [p.toLowerCase(), p]));
+  const pick = (names: string[]) => {
+    const hits = [...new Set(names.map((n) => n.toLowerCase()).filter((n) => wanted.has(n)))];
+    return hits.length === 1 ? wanted.get(hits[0]) : undefined;
+  };
+
+  // 1. Profile link in the site navigation (logged-in users only).
+  const navLinks = document.querySelectorAll<HTMLAnchorElement>(
+    'nav a[href*="/member/"], [class*="sidebar"] a[href*="/member/"], [class*="nav-"] a[href*="/member/"], #sb a[href*="/member/"]',
+  );
+  const fromNav = [...navLinks]
+    .map((a) => a.getAttribute('href')?.match(/\/member\/([A-Za-z0-9_-]+)/)?.[1] ?? '')
+    .filter((n) => NAME_RE.test(n));
+  const nav = pick(fromNav);
+  if (nav) return nav;
+
+  // 2. The page's own context data: "user": { ..., "username": "..." }.
+  const fromScripts: string[] = [];
+  for (const sc of document.querySelectorAll('script:not([src])')) {
+    const text = sc.textContent ?? '';
+    if (!text.includes('"username"')) continue;
+    for (const m of text.matchAll(/"user"\s*:\s*\{[^{}]*?"username"\s*:\s*"([A-Za-z0-9_-]{3,25})"/g)) fromScripts.push(m[1]);
+  }
+  return pick(fromScripts);
+}
+
 export function boardFlipped(): boolean {
   const board = findBoard();
   return !!board && (board.classList.contains('flipped') || board.getAttribute('flipped') === 'true');
 }
 
 /** Result shown in the move list or the game-over dialog, if any. */
-export function scrapeResult(players: { white: PlayerInfo; black: PlayerInfo }, userColor: Color): GameResult {
+export function scrapeResult(players: { white: PlayerInfo; black: PlayerInfo }, userColor?: Color): GameResult {
   const list = findMoveList();
   if (list) {
     for (const el of list.querySelectorAll('*')) {
@@ -115,11 +149,18 @@ export function scrapeResult(players: { white: PlayerInfo; black: PlayerInfo }, 
       if (RESULT_RE.test(t)) return t === '½-½' ? '1/2-1/2' : (t as GameResult);
     }
   }
+  const header = document.querySelector('[class*="game-over-modal-header-component"]');
+  if (header && !isAbortedText()) {
+    const cls = header.className;
+    if (/whiteWon/i.test(cls)) return '1-0';
+    if (/blackWon/i.test(cls)) return '0-1';
+    if (/draw/i.test(cls)) return '1/2-1/2';
+  }
   const modal = document.querySelector('[class*="game-over"], .board-modal-container');
   const text = (modal?.textContent ?? '').replace(/\s+/g, ' ').toLowerCase();
   if (!text) return '*';
-  if (/you won/.test(text)) return userColor === 'white' ? '1-0' : '0-1';
-  if (/you lost/.test(text)) return userColor === 'white' ? '0-1' : '1-0';
+  if (userColor && /you won/.test(text)) return userColor === 'white' ? '1-0' : '0-1';
+  if (userColor && /you lost/.test(text)) return userColor === 'white' ? '0-1' : '1-0';
   if (/white won|white wins/.test(text)) return '1-0';
   if (/black won|black wins/.test(text)) return '0-1';
   if (/draw|stalemate|repetition|insufficient|agreement|50-move|50 move/.test(text)) return '1/2-1/2';
@@ -150,9 +191,14 @@ export function scrapeGame(): GameRecord | null {
 
   const flipped = boardFlipped();
   const { top, bottom } = scrapePlayers();
-  const userColor: Color = flipped ? 'black' : 'white';
-  const white = (flipped ? top : bottom) ?? { name: flipped ? 'Opponent' : 'You' };
-  const black = (flipped ? bottom : top) ?? { name: flipped ? 'You' : 'Opponent' };
+  const white = (flipped ? top : bottom) ?? { name: 'White' };
+  const black = (flipped ? bottom : top) ?? { name: 'Black' };
+  const account = detectAccount([white.name, black.name]);
+  const userColor: Color | undefined = account
+    ? account.toLowerCase() === white.name.toLowerCase()
+      ? 'white'
+      : 'black'
+    : undefined;
 
   let result = scrapeResult({ white, black }, userColor);
   if (result === '*') {
@@ -180,6 +226,7 @@ export function scrapeGame(): GameRecord | null {
     white,
     black,
     userColor,
+    account,
     result,
     endedAt: Date.now(),
     source: 'dom',

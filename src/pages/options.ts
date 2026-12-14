@@ -12,8 +12,7 @@ const app = document.getElementById('app')!;
 renderTopbar('settings');
 
 const DEPTH_INFO: Record<DepthSetting, string> = {
-  fast: 'Quick look',
-  normal: 'Balanced',
+  normal: 'Recommended',
   deep: 'Most accurate',
 };
 
@@ -23,7 +22,7 @@ async function render() {
   settings = await getSettings();
   const count = await countReviews().catch(() => 0);
   app.innerHTML = `<div class="page settings">
-    <div class="page-head"><div><h1>Settings</h1><p>Everything stays on this device.</p></div></div>
+    <div class="page-head"><div><h1>Settings</h1></div></div>
 
     <div class="card">
       <div class="section">
@@ -62,7 +61,6 @@ async function render() {
         <button class="btn danger" id="wipe" ${count ? '' : 'disabled'}>Delete all saved games</button>
       </div>
     </div>
-    <p class="note">Afterboard is free and open source. It never sends your games anywhere.</p>
   </div>`;
 
   document.getElementById('autoPopup')!.addEventListener('change', async (e) => {

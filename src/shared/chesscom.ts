@@ -84,12 +84,11 @@ export async function fetchApiGame(gameId: string, usernames: string[], around: 
 export function recordFromApi(api: ApiGame, base?: Partial<GameRecord>): GameRecord {
   const h = pgnHeaders(api.pgn!);
   const id = gameIdFromUrl(api.url) ?? base?.id ?? api.url;
-  let userColor: Color | undefined = base?.userColor;
-  const baseUser = base?.userColor ? base[base.userColor]?.name?.toLowerCase() : undefined;
-  if (baseUser) {
-    if (api.white.username.toLowerCase() === baseUser) userColor = 'white';
-    else if (api.black.username.toLowerCase() === baseUser) userColor = 'black';
-  }
+  // Only the logged-in account decides who "you" are.
+  const account = base?.account?.toLowerCase();
+  let userColor: Color | undefined;
+  if (account && api.white.username.toLowerCase() === account) userColor = 'white';
+  else if (account && api.black.username.toLowerCase() === account) userColor = 'black';
   return {
     id,
     url: api.url,
@@ -97,6 +96,7 @@ export function recordFromApi(api: ApiGame, base?: Partial<GameRecord>): GameRec
     white: { name: api.white.username, rating: api.white.rating },
     black: { name: api.black.username, rating: api.black.rating },
     userColor,
+    account: base?.account,
     result: normalizeResult(h.Result),
     termination: h.Termination,
     timeControl: api.time_control ?? h.TimeControl,
@@ -114,9 +114,7 @@ export async function enrichFromApi(game: GameRecord): Promise<GameRecord> {
   if (game.source === 'api') return game;
   const gameId = gameIdFromUrl(game.url ?? '') ?? (/^\d+$/.test(game.id) ? game.id : null);
   if (!gameId) return game;
-  const users = game.userColor
-    ? [game[game.userColor].name, game[game.userColor === 'white' ? 'black' : 'white'].name]
-    : [game.white.name, game.black.name];
+  const users = [game.account ?? '', game.white.name, game.black.name];
   const api = await fetchApiGame(gameId, users, game.endedAt);
   if (!api) return game;
   const rec = recordFromApi(api, game);

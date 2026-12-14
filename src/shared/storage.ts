@@ -8,7 +8,9 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export async function getSettings(): Promise<Settings> {
   const { settings } = await chrome.storage.local.get('settings');
-  return { ...DEFAULT_SETTINGS, ...((settings ?? {}) as Partial<Settings>) };
+  const merged = { ...DEFAULT_SETTINGS, ...((settings ?? {}) as Partial<Settings>) };
+  if (!(merged.depth === 'normal' || merged.depth === 'deep')) merged.depth = 'normal'; // "fast" was removed
+  return merged;
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {

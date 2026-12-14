@@ -9,6 +9,9 @@ import { countMoves, findBoard, findMoveList, RESULT_RE } from './scrape';
 const GAME_PATH = /^\/(game|play|live|daily)(\/|$)/;
 
 const GAME_OVER_SEL = [
+  '.game-over-modal-shell-container',
+  '.game-over-modal-shell-content',
+  '.game-over-modal-header-component',
   '.game-over-modal-content',
   '.game-over-modal-container',
   '.game-over-header-component',
