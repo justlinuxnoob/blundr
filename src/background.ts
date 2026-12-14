@@ -1,4 +1,6 @@
 import { enrichFromApi } from './shared/chesscom';
+import { putGame } from './shared/db';
+import { entryFromRecord } from './shared/game-meta';
 import { getPendingGame, putPendingGame } from './shared/storage';
 import type { GameRecord, Message } from './shared/types';
 
@@ -28,6 +30,7 @@ async function enrichLater(game: GameRecord) {
     if (rich.source === 'api') {
       // Same game, official PGN. Keep the page's ID so existing links still work.
       await putPendingGame({ ...rich, id: game.id }, false);
+      await putGame(entryFromRecord({ ...rich, id: game.id })).catch(() => {});
       return;
     }
   }
@@ -44,12 +47,17 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, reply) => {
       break;
     case 'game-finished':
       if (msg.game.result !== '*' || msg.game.pgn) {
-        void putPendingGame(msg.game).then(() => enrichLater(msg.game));
+        void putPendingGame(msg.game)
+          .then(() => putGame(entryFromRecord(msg.game)).catch(() => {}))
+          .then(() => enrichLater(msg.game));
       }
       break;
     case 'open-review':
       void (async () => {
-        if (msg.game) await putPendingGame(msg.game, false);
+        if (msg.game) {
+          await putPendingGame(msg.game, false);
+          await putGame(entryFromRecord(msg.game)).catch(() => {});
+        }
         const id = msg.game?.id ?? msg.id;
         if (id) await openReview(id);
         reply(true);

@@ -49,7 +49,37 @@ export async function getLastGame(): Promise<GameRecord | undefined> {
 }
 
 export async function clearPendingGames(): Promise<void> {
-  await chrome.storage.local.remove(['pending', 'lastGameId']);
+  await chrome.storage.local.remove(['pending', 'lastGameId', 'importState', 'batch']);
+}
+
+/* ---------- Import & background analysis state ---------- */
+
+export interface ImportState {
+  username?: string;
+  lastSyncAt?: number;
+}
+
+export async function getImportState(): Promise<ImportState> {
+  const { importState } = await chrome.storage.local.get('importState');
+  return (importState ?? {}) as ImportState;
+}
+
+export async function setImportState(patch: Partial<ImportState>): Promise<void> {
+  await chrome.storage.local.set({ importState: { ...(await getImportState()), ...patch } });
+}
+
+export interface BatchState {
+  active: boolean;
+  paused: boolean;
+}
+
+export async function getBatchState(): Promise<BatchState> {
+  const { batch } = await chrome.storage.local.get('batch');
+  return { active: false, paused: false, ...((batch ?? {}) as Partial<BatchState>) };
+}
+
+export async function setBatchState(s: BatchState): Promise<void> {
+  await chrome.storage.local.set({ batch: s });
 }
 
 /* ---------- Fair play: is a game being played in any Chess.com tab? ---------- */

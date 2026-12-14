@@ -20,7 +20,7 @@ interface ApiPlayer {
   result?: string;
 }
 
-interface ApiGame {
+export interface ApiGame {
   url: string;
   pgn?: string;
   time_control?: string;
@@ -42,7 +42,7 @@ function normalizeResult(r?: string): GameResult {
   return '*';
 }
 
-async function fetchJson(url: string, timeoutMs = 6000): Promise<any | null> {
+export async function fetchJson(url: string, timeoutMs = 6000): Promise<any | null> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

@@ -11,15 +11,16 @@ import { Chess } from 'chess.js';
 import { GameAnalysis } from '../engine/analyzer';
 import { BUDGETS, ENGINE_URL, Engine } from '../engine/engine';
 import { EnginePool, defaultWorkerCount } from '../engine/pool';
-import { CLASS_LABEL, CLASSIFICATIONS, emptyCounts, formatEval, gameAccuracy, moveAccuracy } from '../shared/analysis';
+import { CLASS_LABEL, CLASSIFICATIONS, formatEval } from '../shared/analysis';
 import { enrichFromApi } from '../shared/chesscom';
-import { getReview, putReview } from '../shared/db';
+import { getGame, getReview, putGame, saveReview } from '../shared/db';
+import { entryFromRecord } from '../shared/game-meta';
+import { assembleReview, movesFromResults, parseGame, totals, type ParsedGame } from '../engine/review-builder';
 import { escapeHtml, formatDate, formatTimeControl, outcomeFor } from '../shared/format';
 import { CLASS_COLOR, ICON, classIcon } from '../shared/icons';
 import { clockData, formatClock, isTimeTrouble, keyMoments } from '../shared/moments';
-import { lookupBook } from '../shared/openings';
 import { getPendingGame, getSettings, putPendingGame, watchGameInProgress } from '../shared/storage';
-import type { Classification, Color, GameRecord, MoveReview, PositionEval, SavedReview, Settings } from '../shared/types';
+import type { Classification, Color, GameRecord, MoveReview, PositionEval, Settings } from '../shared/types';
 import { blockedHtml, renderTopbar } from './lib/chrome-ui';
 import { applyBoardTheme } from './lib/themes';
 
@@ -49,6 +50,7 @@ let fens: string[] = [];
 let evals: (PositionEval | undefined)[] = [];
 let moves: (MoveReview | undefined)[] = [];
 let clocks: ReturnType<typeof clockData>;
+let parsed: ParsedGame;
 let opening: string | undefined;
 let current = 0;
 let orientation: Color = 'white';
@@ -116,13 +118,14 @@ async function start() {
     return;
   }
 
-  let rec = await getPendingGame(gameId);
+  let rec: GameRecord | undefined = (await getGame(gameId)) ?? (await getPendingGame(gameId));
   if (!rec) return showMessage('Game not found', 'It may have been deleted.');
   if (rec.source === 'dom') {
     const rich = await Promise.race([enrichFromApi(rec), new Promise<GameRecord>((r) => setTimeout(() => r(rec!), 8000))]);
     if (rich.source === 'api') {
       rec = { ...rich, id: rec.id };
       await putPendingGame(rec, false);
+      await putGame(entryFromRecord(rec));
     }
   }
   if (!loadGame(rec)) return showMessage('Could not read this game', 'The move list could not be parsed.');
@@ -133,35 +136,15 @@ async function start() {
 /* ============================== Game parsing ============================== */
 
 function loadGame(rec: GameRecord): boolean {
-  const chess = new Chess();
-  try {
-    chess.loadPgn(rec.pgn);
-  } catch {
-    return false;
-  }
-  const hist = chess.history({ verbose: true });
+  const g = parseGame(rec);
+  if (!g) return false;
+  parsed = g;
   game = rec;
   orientation = rec.userColor ?? 'white';
-  fens = [hist[0]?.before ?? chess.fen(), ...hist.map((m) => m.after)];
-  let inBook = true;
-  opening = undefined;
-  plies = hist.map((m) => {
-    const bookName = inBook ? lookupBook(m.after) : undefined;
-    inBook = !!bookName;
-    if (bookName) opening = bookName;
-    return {
-      san: m.san,
-      uci: m.lan,
-      from: m.from as Key,
-      to: m.to as Key,
-      color: m.color === 'w' ? 'white' : 'black',
-      fenBefore: m.before,
-      fenAfter: m.after,
-      book: !!bookName,
-      captured: !!m.captured,
-    };
-  });
-  clocks = clockData(rec.pgn, plies, rec.timeControl);
+  fens = g.fens;
+  opening = g.opening;
+  plies = g.plies.map((p) => ({ ...p, from: p.from as Key, to: p.to as Key }));
+  clocks = g.clocks;
   evals = new Array(fens.length).fill(undefined);
   moves = new Array(plies.length).fill(undefined);
   return true;
@@ -229,25 +212,7 @@ function syncFromAnalysis() {
   const a = analysis;
   if (!a) return;
   for (let i = 0; i < fens.length; i++) evals[i] = a.evals[i];
-  for (let k = 0; k < plies.length; k++) {
-    const r = a.results[k];
-    const p = plies[k];
-    const clock = clocks?.[k];
-    moves[k] = r && {
-      ply: k + 1,
-      color: p.color,
-      san: p.san,
-      uci: p.uci,
-      fenBefore: p.fenBefore,
-      fenAfter: p.fenAfter,
-      winDrop: r.loss * 100,
-      accuracy: moveAccuracy(r.winBefore * 100, r.winAfter * 100),
-      classification: r.classification,
-      clockBefore: clock?.before,
-      clockLeft: clock?.left,
-      timeSpent: clock?.spent,
-    };
-  }
+  moves = movesFromResults(parsed, a.results);
 }
 
 let syncFrame = 0;
@@ -280,33 +245,14 @@ function scheduleSync() {
 }
 
 function computeTotals() {
-  const firstMover: Color = fens[0].split(' ')[1] === 'w' ? 'white' : 'black';
-  const accuracy = gameAccuracy(
-    evals.map((e) => e!.win),
-    firstMover,
-  );
-  const counts = { white: emptyCounts(), black: emptyCounts() };
-  for (const m of moves) if (m) counts[m.color][m.classification]++;
-  return { accuracy, counts };
+  return totals(fens, evals, moves);
 }
 
 async function finish() {
-  const { accuracy, counts } = computeTotals();
-  const review: SavedReview = {
-    ...game,
-    reviewedAt: Date.now(),
-    depth: 0,
-    budget: reviewLabel,
-    startFen: fens[0],
-    positions: evals as PositionEval[],
-    moves: moves as MoveReview[],
-    accuracy,
-    counts,
-    opening,
-  };
+  const review = assembleReview(game, parsed, evals, moves, reviewLabel);
   done = true;
   try {
-    await putReview(review);
+    await saveReview(review);
   } catch (e) {
     console.error('Blundr: could not save review', e);
   }

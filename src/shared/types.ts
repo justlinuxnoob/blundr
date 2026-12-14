@@ -106,3 +106,39 @@ export type Message =
   | { type: 'game-finished'; game: GameRecord }
   | { type: 'open-review'; game?: GameRecord; id?: string }
   | { type: 'get-page-state' };
+
+export type TimeClass = 'bullet' | 'blitz' | 'rapid' | 'daily';
+export type Phase = 'opening' | 'middlegame' | 'endgame';
+
+/** What one player did in an analyzed game, kept small for the Stats page. */
+export interface ColorSummary {
+  accuracy: number;
+  inaccuracies: number;
+  mistakes: number;
+  blunders: number;
+  blundersByPhase: Record<Phase, number>;
+  /** Blunders made with under 30 s on the clock. */
+  timeTroubleBlunders: number;
+  /** Blunders where the clock time is known (the base for the time-trouble %). */
+  blundersWithClock: number;
+}
+
+/**
+ * A game in My games: imported from the archive, captured after a game, or
+ * reviewed. The full analysis lives separately (SavedReview, same id).
+ */
+export interface GameEntry extends GameRecord {
+  timeClass?: TimeClass;
+  eco?: string;
+  /** Opening name from the PGN (chess.com ECOUrl), e.g. "Sicilian Defense Alapin Variation". */
+  openingName?: string;
+  /** Opening family used for grouping, e.g. "Sicilian Defense". */
+  openingFamily?: string;
+  imported?: boolean;
+  analyzed?: boolean;
+  reviewedAt?: number;
+  accuracy?: { white: number; black: number };
+  /** Book opening name from the analysis. */
+  opening?: string;
+  summary?: Record<Color, ColorSummary>;
+}
