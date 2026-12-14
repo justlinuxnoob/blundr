@@ -9,31 +9,17 @@ import type { Key } from 'chessground/types';
 import type { DrawShape } from 'chessground/draw';
 import { Chess } from 'chess.js';
 import { Engine, DEPTHS } from '../engine/engine';
-import {
-  CLASS_LABEL,
-  CLASSIFICATIONS,
-  classify,
-  emptyCounts,
-  formatEval,
-  gameAccuracy,
-  moveAccuracy,
-  winFromScore,
-} from '../shared/analysis';
+import { terminalEval, toPositionEval } from '../shared/evaluate';
+import { CLASS_LABEL, CLASSIFICATIONS, emptyCounts, formatEval, gameAccuracy, moveAccuracy } from '../shared/analysis';
 import { enrichFromApi } from '../shared/chesscom';
+import { classifyMove } from '../shared/classify';
 import { getReview, putReview } from '../shared/db';
 import { escapeHtml, formatDate, formatTimeControl, outcomeFor } from '../shared/format';
 import { CLASS_COLOR, ICON, classIcon } from '../shared/icons';
+import { clockData, formatClock, isTimeTrouble, keyMoments } from '../shared/moments';
 import { lookupBook } from '../shared/openings';
 import { getPendingGame, getSettings, putPendingGame, watchGameInProgress } from '../shared/storage';
-import type {
-  Classification,
-  Color,
-  GameRecord,
-  MoveReview,
-  PositionEval,
-  SavedReview,
-  Settings,
-} from '../shared/types';
+import type { Classification, Color, GameRecord, MoveReview, PositionEval, SavedReview, Settings } from '../shared/types';
 import { blockedHtml, renderTopbar } from './lib/chrome-ui';
 import { applyBoardTheme } from './lib/themes';
 
@@ -48,8 +34,10 @@ interface Ply {
   fenBefore: string;
   fenAfter: string;
   book: boolean;
-  forced: boolean;
+  captured: boolean;
 }
+
+type Tab = 'overview' | 'moves';
 
 const app = document.getElementById('app')!;
 const gameId = new URLSearchParams(location.search).get('id');
@@ -60,9 +48,11 @@ let plies: Ply[] = [];
 let fens: string[] = [];
 let evals: (PositionEval | undefined)[] = [];
 let moves: (MoveReview | undefined)[] = [];
+let clocks: ReturnType<typeof clockData>;
 let opening: string | undefined;
 let current = 0;
 let orientation: Color = 'white';
+let tab: Tab = 'overview';
 let cg: Api | undefined;
 let engine: Engine | null = null;
 let runToken = 0;
@@ -71,6 +61,7 @@ let started = false;
 let blocked = false;
 let analysisError: string | null = null;
 let analyzeStart = 0;
+let reviewDepth: number = DEPTHS.normal.depth;
 
 /* ============================== Boot ============================== */
 
@@ -112,13 +103,17 @@ async function start() {
   const saved = await getReview(gameId);
   if (saved) {
     loadGame(saved);
-    applySaved(saved);
+    evals = saved.positions;
+    moves = saved.moves;
+    opening = saved.opening ?? opening;
+    reviewDepth = saved.depth;
+    done = true;
     mount();
     return;
   }
 
   let rec = await getPendingGame(gameId);
-  if (!rec) return showMessage('Game not found', 'It may have been deleted. Your saved reviews are in My games.');
+  if (!rec) return showMessage('Game not found', 'It may have been deleted.');
   if (rec.source === 'dom') {
     const rich = await Promise.race([enrichFromApi(rec), new Promise<GameRecord>((r) => setTimeout(() => r(rec!), 8000))]);
     if (rich.source === 'api') {
@@ -145,6 +140,7 @@ function loadGame(rec: GameRecord): boolean {
   orientation = rec.userColor ?? 'white';
   fens = [hist[0]?.before ?? chess.fen(), ...hist.map((m) => m.after)];
   let inBook = true;
+  opening = undefined;
   plies = hist.map((m) => {
     const bookName = inBook ? lookupBook(m.after) : undefined;
     inBook = !!bookName;
@@ -158,37 +154,24 @@ function loadGame(rec: GameRecord): boolean {
       fenBefore: m.before,
       fenAfter: m.after,
       book: !!bookName,
-      forced: new Chess(m.before).moves().length === 1,
+      captured: !!m.captured,
     };
   });
+  clocks = clockData(rec.pgn, plies, rec.timeControl);
   evals = new Array(fens.length).fill(undefined);
   moves = new Array(plies.length).fill(undefined);
   return true;
 }
 
-function applySaved(r: SavedReview) {
-  evals = r.positions;
-  moves = r.moves;
-  opening = r.opening ?? opening;
-  done = true;
-}
-
 /* ============================== Analysis ============================== */
-
-function terminalEval(fen: string): PositionEval | null {
-  const c = new Chess(fen);
-  if (c.isCheckmate()) return { win: c.turn() === 'w' ? 0 : 100, mate: 0, pv: [], depth: 0, terminal: 'checkmate' };
-  if (c.isStalemate()) return { win: 50, cp: 0, pv: [], depth: 0, terminal: 'stalemate' };
-  if (c.isInsufficientMaterial()) return { win: 50, cp: 0, pv: [], depth: 0, terminal: 'draw' };
-  return null;
-}
 
 async function analyze() {
   const token = ++runToken;
   done = false;
   analysisError = null;
   analyzeStart = performance.now();
-  renderSummary();
+  reviewDepth = DEPTHS[settings.depth].depth;
+  renderOverview();
   const { depth, ms } = DEPTHS[settings.depth];
   try {
     engine = new Engine(chrome.runtime.getURL('engine/stockfish-19-lite-single.js'));
@@ -200,33 +183,36 @@ async function analyze() {
       if (!ev) {
         const r = await engine.analyze(fens[i], depth, ms);
         if (token !== runToken) return;
-        const sign = fens[i].split(' ')[1] === 'w' ? 1 : -1;
-        const cp = r.cp !== undefined ? r.cp * sign : undefined;
-        const mate = r.mate !== undefined ? r.mate * sign : undefined;
-        ev = { win: winFromScore(cp, mate), cp, mate, best: r.best, pv: r.pv.slice(0, 10), depth: r.depth };
+        ev = toPositionEval(fens[i], r);
       }
       evals[i] = ev;
-      if (i > 0) classifyMove(i - 1);
+      if (i > 0) classifyAt(i - 1);
       onProgress(i);
     }
   } catch (e) {
     if (token !== runToken) return;
     analysisError = e instanceof Error ? e.message : String(e);
     stopEngine();
-    renderSummary();
+    renderOverview();
     return;
   }
   stopEngine();
   await finish();
 }
 
-function classifyMove(k: number) {
-  const pre = evals[k]!;
-  const post = evals[k + 1]!;
+function classifyAt(k: number) {
   const p = plies[k];
-  const before = p.color === 'white' ? pre.win : 100 - pre.win;
-  const after = p.color === 'white' ? post.win : 100 - post.win;
-  const winDrop = Math.max(0, before - after);
+  const res = classifyMove({
+    fenBefore: p.fenBefore,
+    uci: p.uci,
+    mover: p.color,
+    pre: evals[k]!,
+    post: evals[k + 1]!,
+    isBook: p.book,
+    rating: game[p.color].rating,
+    lastMove: k > 0 ? { to: plies[k - 1].to, captured: plies[k - 1].captured } : undefined,
+  });
+  const clock = clocks?.[k];
   moves[k] = {
     ply: k + 1,
     color: p.color,
@@ -234,9 +220,12 @@ function classifyMove(k: number) {
     uci: p.uci,
     fenBefore: p.fenBefore,
     fenAfter: p.fenAfter,
-    winDrop,
-    accuracy: moveAccuracy(before, after),
-    classification: classify({ winDrop, isBest: pre.best === p.uci, isBook: p.book, forced: p.forced }),
+    winDrop: res.loss * 100,
+    accuracy: moveAccuracy(res.winBefore * 100, res.winAfter * 100),
+    classification: res.classification,
+    clockBefore: clock?.before,
+    clockLeft: clock?.left,
+    timeSpent: clock?.spent,
   };
 }
 
@@ -256,7 +245,7 @@ async function finish() {
   const review: SavedReview = {
     ...game,
     reviewedAt: Date.now(),
-    depth: DEPTHS[settings.depth].depth,
+    depth: reviewDepth,
     startFen: fens[0],
     positions: evals as PositionEval[],
     moves: moves as MoveReview[],
@@ -268,11 +257,12 @@ async function finish() {
   try {
     await putReview(review);
   } catch (e) {
-    console.error('Afterboard: could not save review', e);
+    console.error('Blundr: could not save review', e);
   }
-  renderSummary();
+  renderOverview();
   renderPlayers();
   renderMoveList();
+  renderClockChart();
   update();
 }
 
@@ -292,7 +282,7 @@ function onProgress(i: number) {
 
 function mount() {
   const tc = formatTimeControl(game.timeControl);
-  document.title = `${game.white.name} vs ${game.black.name} · Afterboard`;
+  document.title = `${game.white.name} vs ${game.black.name} · Blundr`;
   app.innerHTML = `
   <div class="review">
     <section class="stage">
@@ -302,24 +292,32 @@ function mount() {
         <div class="board-wrap" id="board-wrap"><div id="board" class="board"></div><div class="badge" id="badge"></div></div>
       </div>
       <div class="player" id="p-bottom"></div>
-      <div class="graph" id="graph" title="Click to jump to a move"></div>
+      <div class="chart graph" id="graph"></div>
+      ${clocks ? '<div class="chart clockchart" id="clockchart"></div>' : ''}
+    </section>
+    <aside class="side card">
+      <div class="side-head">
+        <div class="tabs" role="tablist">
+          <button role="tab" data-tab="overview">Overview</button>
+          <button role="tab" data-tab="moves">Moves</button>
+        </div>
+        <span class="muted small">${escapeHtml([tc, formatDate(game.endedAt)].filter(Boolean).join(' · '))}</span>
+      </div>
+      <div class="tab-body" id="tab-overview">
+        <div class="section" id="summary"></div>
+        <div class="section" id="moments"></div>
+      </div>
+      <div class="tab-body" id="tab-moves">
+        <div class="section insight" id="insight"></div>
+        <div class="moves" id="moves"></div>
+      </div>
       <div class="controls">
         <button class="btn icon ghost" data-go="first" title="First move (Home)">${ICON.first}</button>
         <button class="btn icon ghost" data-go="prev" title="Previous (←)">${ICON.prev}</button>
         <button class="btn icon ghost" data-go="next" title="Next (→)">${ICON.next}</button>
         <button class="btn icon ghost" data-go="last" title="Last move (End)">${ICON.last}</button>
         <span class="sep"></span>
-        <button class="btn ghost" id="flip" title="Flip board (F)">${ICON.flip}<span>Flip</span></button>
-      </div>
-    </section>
-    <aside class="side">
-      <div class="card summary" id="summary"></div>
-      <div class="card insight" id="insight"></div>
-      <div class="card moves-card">
-        <div class="moves-head"><span>Moves</span><span class="muted">${escapeHtml(
-          [tc, formatDate(game.endedAt)].filter(Boolean).join(' · '),
-        )}</span></div>
-        <div class="moves" id="moves"></div>
+        <button class="btn icon ghost" id="flip" title="Flip board (F)">${ICON.flip}</button>
       </div>
     </aside>
   </div>`;
@@ -334,9 +332,7 @@ function mount() {
     drawable: {
       enabled: false,
       visible: true,
-      brushes: {
-        best: { key: 'ab', color: '#26C281', opacity: 0.85, lineWidth: 11 },
-      } as never,
+      brushes: { best: { key: 'bb', color: '#26C281', opacity: 0.85, lineWidth: 11 } } as never,
     },
   });
 
@@ -346,20 +342,41 @@ function mount() {
       go(g === 'first' ? 0 : g === 'last' ? plies.length : current + (g === 'next' ? 1 : -1));
     }),
   );
+  app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
+    b.addEventListener('click', () => setTab(b.dataset.tab as Tab)),
+  );
   document.getElementById('flip')!.addEventListener('click', flip);
   document.getElementById('moves')!.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ply]');
     if (b) go(Number(b.dataset.ply));
   });
-  setupGraph();
+  document.getElementById('moments')!.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ply]');
+    if (b) go(Number(b.dataset.ply));
+  });
+  setupChart('graph');
+  if (clocks) setupChart('clockchart');
 
   addEventListener('resize', layout);
   addEventListener('keydown', onKey);
+  setTab('overview');
   layout();
   renderPlayers();
-  renderSummary();
+  renderOverview();
   renderMoveList();
-  go(0);
+  renderClockChart();
+  go(0, false);
+}
+
+function setTab(t: Tab) {
+  tab = t;
+  app.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.tab === t);
+    b.setAttribute('aria-selected', String(b.dataset.tab === t));
+  });
+  document.getElementById('tab-overview')!.hidden = t !== 'overview';
+  document.getElementById('tab-moves')!.hidden = t !== 'moves';
+  if (t === 'moves') scrollActiveMove();
 }
 
 function onKey(e: KeyboardEvent) {
@@ -388,10 +405,13 @@ function flip() {
   update();
 }
 
+const GRAPH_H = 72;
+const CLOCK_H = 44;
+
 function layout() {
   const stage = app.querySelector<HTMLElement>('.stage');
   if (!stage) return;
-  const reservedH = 56 + 48 + 2 * 44 + 96 + 52 + 16;
+  const reservedH = 56 + 40 + 2 * 40 + GRAPH_H + 12 + (clocks ? CLOCK_H + 8 : 0) + 12;
   const availH = innerHeight - reservedH;
   const availW = stage.clientWidth - 34;
   const size = Math.max(288, Math.floor(Math.min(availH, availW, 860) / 8) * 8);
@@ -399,53 +419,53 @@ function layout() {
   cg?.redrawAll();
   update();
   renderGraph();
+  renderClockChart();
 }
 
 /* ============================== Rendering ============================== */
 
-function moveNumber(k: number): string {
-  // k = ply index (0-based) of the move.
+function moveLabel(k: number): string {
   const fullmove = Number(plies[k].fenBefore.split(' ')[5]);
-  return plies[k].color === 'white' ? `${fullmove}.` : `${fullmove}…`;
+  return `${fullmove}${plies[k].color === 'white' ? '.' : '…'} ${plies[k].san}`;
+}
+
+function resultText(): string {
+  return game.result === '1/2-1/2' ? '½–½' : game.result.replace('-', '–');
 }
 
 function renderPlayers() {
   const totals = done ? computeTotals() : null;
   const top: Color = orientation === 'white' ? 'black' : 'white';
-  const bottom: Color = orientation;
   for (const [id, color] of [
     ['p-top', top],
-    ['p-bottom', bottom],
+    ['p-bottom', orientation],
   ] as const) {
     const p = game[color];
     const acc = totals ? totals.accuracy[color].toFixed(1) : '';
-    const isYou = game.userColor === color;
     document.getElementById(id)!.innerHTML = `
       <span class="piece-chip ${color}"></span>
       <span class="pname">${escapeHtml(p.name)}</span>
       ${p.rating ? `<span class="prating num">${p.rating}</span>` : ''}
-      ${isYou ? '<span class="you">You</span>' : ''}
+      ${game.userColor === color ? '<span class="you">You</span>' : ''}
       <span class="pacc num">${acc ? `<span>Accuracy</span> ${acc}` : ''}</span>`;
   }
 }
 
-function renderSummary() {
+function renderOverview() {
   const el = document.getElementById('summary');
   if (!el) return;
   const outcome = outcomeFor(game.result, game.userColor);
-  const resultText = game.result === '1/2-1/2' ? '½–½' : game.result.replace('-', '–');
-  const head = `
-    <div class="sum-head">
-      <div class="sum-title">
-        <div class="eyebrow">Game review</div>
-        <div class="opening">${escapeHtml(opening ?? 'Opening')}</div>
-      </div>
-      <span class="pill ${outcome}">${outcome === 'unknown' ? resultText : `${outcome[0].toUpperCase()}${outcome.slice(1)} · ${resultText}`}</span>
-    </div>`;
+  const pill =
+    outcome === 'unknown' || outcome === 'draw'
+      ? `<span class="pill ${outcome}">${resultText()}</span>`
+      : `<span class="pill ${outcome}">${outcome === 'win' ? 'Win' : 'Loss'} · ${resultText()}</span>`;
+  const head = `<div class="sum-head"><div class="opening">${escapeHtml(opening ?? 'Unknown opening')}</div>${pill}</div>`;
+  const moments = document.getElementById('moments')!;
 
   if (analysisError) {
     el.innerHTML = `${head}<div class="error"><p>Analysis stopped: ${escapeHtml(analysisError)}</p><button class="btn" id="retry">${ICON.refresh} Try again</button></div>`;
     el.querySelector('#retry')!.addEventListener('click', () => void analyze());
+    moments.innerHTML = '';
     return;
   }
   if (!done) {
@@ -453,8 +473,9 @@ function renderSummary() {
       <div class="progress">
         <div class="progress-top"><span>Analyzing <span class="num" id="prog-count">0 / ${fens.length}</span></span><span class="muted num" id="prog-eta"></span></div>
         <div class="bar"><i id="prog-bar"></i></div>
-        <div class="muted small">Stockfish 19 · ${DEPTHS[settings.depth].label} (depth ${DEPTHS[settings.depth].depth}) · on this device</div>
+        <div class="muted small">Stockfish 19 · depth ${DEPTHS[settings.depth].depth}</div>
       </div>`;
+    moments.innerHTML = '';
     return;
   }
 
@@ -463,7 +484,6 @@ function renderSummary() {
     <div class="acc ${c}">
       <div class="acc-who"><span class="piece-chip ${c}"></span><span>${escapeHtml(game[c].name)}</span></div>
       <div class="acc-val num">${accuracy[c].toFixed(1)}</div>
-      <div class="acc-label">Accuracy</div>
     </div>`;
   const rows = CLASSIFICATIONS.map(
     (c) => `<div class="crow ${counts.white[c] + counts.black[c] === 0 ? 'zero' : ''}">
@@ -474,17 +494,32 @@ function renderSummary() {
   el.innerHTML = `${head}
     <div class="acc-row">${acc('white')}${acc('black')}</div>
     <div class="counts">${rows}</div>
-    <div class="sum-foot"><span class="muted small">Stockfish 19 · depth ${(game as SavedReview).depth ?? DEPTHS[settings.depth].depth}</span>
-      <button class="btn ghost small-btn" id="rerun" title="Analyze again with your current depth setting">${ICON.refresh} Re-analyze</button></div>`;
+    <div class="sum-foot"><span class="muted small">Stockfish 19 · depth ${reviewDepth}</span>
+      <button class="btn ghost small-btn" id="rerun" title="Analyze again with your depth setting">${ICON.refresh} Re-analyze</button></div>`;
   el.querySelector('#rerun')!.addEventListener('click', () => {
     evals = evals.map(() => undefined);
     moves = moves.map(() => undefined);
     renderMoveList();
     renderPlayers();
     renderGraph();
+    renderClockChart();
     update();
     void analyze();
   });
+
+  const km = keyMoments(plies, evals as PositionEval[], moves as MoveReview[]);
+  moments.innerHTML = `<div class="sec-title">Key moments</div>${
+    km.length
+      ? km
+          .map((m) => {
+            const c = moves[m.k]!.classification;
+            return `<button class="moment" data-ply="${m.k + 1}">${classIcon(c, 18)}<span class="mtext">${escapeHtml(m.text)}${
+              m.timeTrouble ? ' <span class="tt">Time trouble</span>' : ''
+            }</span></button>`;
+          })
+          .join('')
+      : '<p class="muted small">No big swings in this game.</p>'
+  }`;
 }
 
 function renderProgress(i: number) {
@@ -512,7 +547,8 @@ function renderMoveList() {
     html += `<button class="mv" data-ply="${k + 1}"><span class="ic"></span><span class="san">${escapeHtml(p.san)}</span></button>`;
   }
   if (plies.length) html += '</div>';
-  if (game.result !== '*') html += `<div class="result-row">${game.result === '1/2-1/2' ? '½–½' : game.result.replace('-', '–')}${game.termination ? `<span>${escapeHtml(game.termination)}</span>` : ''}</div>`;
+  if (game.result !== '*')
+    html += `<div class="result-row">${resultText()}${game.termination ? `<span>${escapeHtml(game.termination)}</span>` : ''}</div>`;
   el.innerHTML = html || '<div class="muted small" style="padding:12px">No moves</div>';
   updateMoveCells();
 }
@@ -547,6 +583,8 @@ function sanLine(fen: string, uciMoves: string[], max = 6): { no: string; san: s
 }
 
 const PHRASE: Record<Classification, string> = {
+  brilliant: 'is brilliant',
+  great: 'is a great move',
   book: 'is a book move',
   best: 'is the best move',
   excellent: 'is excellent',
@@ -556,6 +594,8 @@ const PHRASE: Record<Classification, string> = {
   blunder: 'is a blunder',
 };
 
+const NO_ARROW: Classification[] = ['best', 'book', 'brilliant', 'great'];
+
 function renderInsight() {
   const el = document.getElementById('insight');
   if (!el) return;
@@ -563,41 +603,42 @@ function renderInsight() {
   const evalChip = ev ? `<span class="eval-chip num ${ev.win >= 50 ? 'w' : 'b'}">${formatEval(ev)}</span>` : '';
   if (current === 0) {
     el.innerHTML = `<div class="ins-title"><span class="ins-text">Starting position</span>${evalChip}</div>
-      <p class="muted small">Step through the game with <kbd>←</kbd> <kbd>→</kbd>, or click any move or point on the graph.</p>`;
+      <p class="muted small">Use <kbd>←</kbd> <kbd>→</kbd> to step through the game.</p>`;
     return;
   }
   const k = current - 1;
   const p = plies[k];
   const m = moves[k];
   if (!m) {
-    el.innerHTML = `<div class="ins-title"><span class="ins-text"><b>${moveNumber(k)} ${escapeHtml(p.san)}</b></span>${evalChip}</div>
-      <p class="muted small shimmer">Analyzing this move…</p>`;
+    el.innerHTML = `<div class="ins-title"><span class="ins-text"><b>${escapeHtml(moveLabel(k))}</b></span>${evalChip}</div>
+      <p class="muted small shimmer">Analyzing…</p>`;
     return;
   }
-  const before = p.color === 'white' ? evals[k]!.win : 100 - evals[k]!.win;
-  const after = before - m.winDrop;
-  let body = '';
   const pre = evals[k]!;
-  if (m.classification !== 'best' && m.classification !== 'book' && pre.best && pre.best !== p.uci) {
+  const before = p.color === 'white' ? pre.win : 100 - pre.win;
+  const after = before - m.winDrop;
+  const meta: string[] = [];
+  if (m.classification === 'book') meta.push(escapeHtml(opening ?? 'Opening theory'));
+  else if (['good', 'inaccuracy', 'mistake', 'blunder'].includes(m.classification))
+    meta.push(`Win chance ${Math.round(before)}% → ${Math.round(after)}%`);
+  else meta.push(`Win chance ${Math.round(Math.max(before, after))}%`);
+  if (m.clockBefore !== undefined) meta.push(`${formatClock(m.timeSpent ?? 0)} spent · ${formatClock(m.clockLeft ?? 0)} left`);
+
+  let body = '';
+  if (!NO_ARROW.includes(m.classification) && pre.best && pre.best !== p.uci) {
     const line = sanLine(p.fenBefore, pre.pv.length ? pre.pv : [pre.best]);
     if (line.length) {
-      body += `<div class="best-line">
-        <div class="bl-head">Best was <b>${escapeHtml(line[0].san)}</b><span class="muted num">${formatEval(evals[k])}</span></div>
+      body = `<div class="best-line">
+        <div class="bl-head">Best was <b>${escapeHtml(line[0].san)}</b><span class="muted num">${formatEval(pre)}</span></div>
         <div class="chips">${line.map((x, i) => `<span class="chip ${i === 0 ? 'first' : ''}">${x.no ? `<i>${x.no}</i>` : ''}${escapeHtml(x.san)}</span>`).join('')}</div>
       </div>`;
     }
   }
-  const showDrop = ['good', 'inaccuracy', 'mistake', 'blunder'].includes(m.classification);
-  const chance =
-    m.classification === 'book'
-      ? `<p class="muted small">Opening theory${opening ? ` · ${escapeHtml(opening)}` : ''}</p>`
-      : showDrop
-        ? `<p class="muted small num">Winning chances ${Math.round(before)}% → ${Math.round(after)}%</p>`
-        : `<p class="muted small num">Winning chances ${Math.round(Math.max(before, after))}%</p>`;
   el.innerHTML = `<div class="ins-title" style="--c:${CLASS_COLOR[m.classification]}">
       ${classIcon(m.classification, 22)}
-      <span class="ins-text"><b>${moveNumber(k)} ${escapeHtml(p.san)}</b> <span class="ccol">${PHRASE[m.classification]}</span></span>${evalChip}
-    </div>${chance}${body}`;
+      <span class="ins-text"><b>${escapeHtml(moveLabel(k))}</b> <span class="ccol">${PHRASE[m.classification]}</span></span>${evalChip}
+    </div>
+    <p class="muted small num">${meta.join(' · ')}${isTimeTrouble(m) ? ' <span class="tt">Time trouble</span>' : ''}</p>${body}`;
 }
 
 function update() {
@@ -624,7 +665,7 @@ function update() {
 
   const shapes: DrawShape[] = [];
   const pre = k >= 0 ? evals[k] : undefined;
-  if (p && m && pre?.best && m.classification !== 'best' && m.classification !== 'book' && pre.best !== p.uci) {
+  if (p && m && pre?.best && !NO_ARROW.includes(m.classification) && pre.best !== p.uci) {
     shapes.push({ orig: pre.best.slice(0, 2) as Key, dest: pre.best.slice(2, 4) as Key, brush: 'best' });
   }
   cg.setAutoShapes(shapes);
@@ -634,18 +675,22 @@ function update() {
   renderInsight();
 
   document.querySelectorAll('#moves .mv.active').forEach((b) => b.classList.remove('active'));
-  const active = document.querySelector<HTMLElement>(`#moves .mv[data-ply="${current}"]`);
-  if (active) {
-    active.classList.add('active');
-    const list = document.getElementById('moves')!;
-    const r = active.getBoundingClientRect();
-    const lr = list.getBoundingClientRect();
-    if (r.top < lr.top + 4 || r.bottom > lr.bottom - 4) list.scrollTop += r.top - lr.top - lr.height / 2 + r.height / 2;
-  } else if (current === 0) {
-    const list = document.getElementById('moves');
-    if (list) list.scrollTop = 0;
+  document.querySelector(`#moves .mv[data-ply="${current}"]`)?.classList.add('active');
+  scrollActiveMove();
+  updateChartCursors();
+}
+
+function scrollActiveMove() {
+  const list = document.getElementById('moves');
+  if (!list || tab !== 'moves') return;
+  const active = list.querySelector<HTMLElement>('.mv.active');
+  if (!active) {
+    if (current === 0) list.scrollTop = 0;
+    return;
   }
-  updateGraphCursor();
+  const r = active.getBoundingClientRect();
+  const lr = list.getBoundingClientRect();
+  if (r.top < lr.top + 4 || r.bottom > lr.bottom - 4) list.scrollTop += r.top - lr.top - lr.height / 2 + r.height / 2;
 }
 
 function renderBadge(p?: Ply, m?: MoveReview) {
@@ -679,33 +724,39 @@ function renderEvalBar() {
   label.className = `label ${win >= 50 ? 'on-white' : 'on-black'}`;
 }
 
-/* ============================== Eval graph ============================== */
+/* ============================== Charts ============================== */
 
-const GRAPH_H = 88;
-let graphHover = -1;
+let hoverPly = -1;
 
-function setupGraph() {
-  const g = document.getElementById('graph')!;
+function chartWidth(id: string) {
+  return document.getElementById(id)?.clientWidth || 600;
+}
+
+function setupChart(id: string) {
+  const g = document.getElementById(id)!;
   const plyAt = (e: MouseEvent) => {
     const r = g.getBoundingClientRect();
     const n = Math.max(1, fens.length - 1);
     return Math.max(0, Math.min(n, Math.round(((e.clientX - r.left) / r.width) * n)));
   };
   g.addEventListener('mousemove', (e) => {
-    graphHover = plyAt(e);
-    updateGraphCursor();
+    hoverPly = plyAt(e);
+    updateChartCursors(id);
   });
   g.addEventListener('mouseleave', () => {
-    graphHover = -1;
-    updateGraphCursor();
+    hoverPly = -1;
+    updateChartCursors();
   });
   g.addEventListener('click', (e) => go(plyAt(e)));
 }
 
+const cursorLines = (H: number) =>
+  `<line class="cursor" y1="0" y2="${H}" stroke="#fff" stroke-opacity="0.85" stroke-width="1.5"/><line class="hover" y1="0" y2="${H}" stroke="#fff" stroke-opacity="0.35" stroke-width="1" visibility="hidden"/>`;
+
 function renderGraph() {
   const g = document.getElementById('graph');
   if (!g) return;
-  const W = g.clientWidth || 600;
+  const W = chartWidth('graph');
   const H = GRAPH_H;
   const n = Math.max(1, fens.length - 1);
   const x = (i: number) => (i / n) * W;
@@ -721,7 +772,7 @@ function renderGraph() {
   const area = last >= 0 ? `${line}L${x(last).toFixed(1)},${H}L0,${H}Z` : '';
   const dots = moves
     .map((m, k) => {
-      if (!m || !['inaccuracy', 'mistake', 'blunder'].includes(m.classification)) return '';
+      if (!m || !['inaccuracy', 'mistake', 'blunder', 'brilliant', 'great'].includes(m.classification)) return '';
       const e = evals[k + 1]!;
       return `<circle cx="${x(k + 1)}" cy="${y(e.win)}" r="3.5" fill="${CLASS_COLOR[m.classification]}" stroke="#15151c" stroke-width="1.5"/>`;
     })
@@ -731,44 +782,87 @@ function renderGraph() {
     ${area ? `<path d="${area}" fill="#e4e4ec"/>` : ''}
     <line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="#8b8b99" stroke-opacity="0.35" stroke-dasharray="3 4"/>
     ${line ? `<path d="${line}" fill="none" stroke="#b9b9c6" stroke-width="1.25"/>` : ''}
-    ${dots}
-    <line class="cursor" y1="0" y2="${H}" stroke="var(--accent-2)" stroke-width="2"/>
-    <line class="hover" y1="0" y2="${H}" stroke="#fff" stroke-opacity="0.35" stroke-width="1"/>
-  </svg><div class="graph-tip"></div>`;
-  updateGraphCursor();
+    ${dots}${cursorLines(H)}
+  </svg><div class="chart-tip"></div>`;
+  updateChartCursors();
 }
 
-function updateGraphCursor() {
-  const g = document.getElementById('graph');
-  const svg = g?.querySelector('svg');
-  if (!g || !svg) return;
-  const W = g.clientWidth || 600;
+function renderClockChart() {
+  const g = document.getElementById('clockchart');
+  if (!g || !clocks) return;
+  const W = chartWidth('clockchart');
+  const H = CLOCK_H;
   const n = Math.max(1, fens.length - 1);
-  const cx = (current / n) * W;
-  const cur = svg.querySelector('.cursor')!;
-  cur.setAttribute('x1', String(cx));
-  cur.setAttribute('x2', String(cx));
-  const hov = svg.querySelector('.hover')!;
-  const tip = g.querySelector<HTMLElement>('.graph-tip')!;
-  if (graphHover < 0) {
-    hov.setAttribute('visibility', 'hidden');
-    tip.style.opacity = '0';
-    return;
+  const spent = clocks.map((c) => c.spent);
+  const sorted = [...spent].sort((a, b) => a - b);
+  const cap = Math.max(1, sorted[Math.floor(sorted.length * 0.95)] ?? 1);
+  const mid = H / 2;
+  const bw = Math.max(1.5, Math.min(6, (W / n) * 0.6));
+  const bars = clocks
+    .map((c, k) => {
+      const h = Math.max(1, (Math.min(c.spent, cap) / cap) * (mid - 3));
+      const cx = ((k + 1) / n) * W;
+      const white = plies[k].color === 'white';
+      const m = moves[k];
+      const tt = m && isTimeTrouble(m);
+      const fill = tt ? CLASS_COLOR.blunder : white ? '#d9d9e3' : '#6d6d80';
+      return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${(white ? mid - h : mid).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1" fill="${fill}"/>${
+        tt ? `<circle cx="${cx.toFixed(1)}" cy="${white ? 4 : H - 4}" r="2.5" fill="${CLASS_COLOR.blunder}"/>` : ''
+      }`;
+    })
+    .join('');
+  g.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+    <rect width="${W}" height="${H}" fill="#1b1b24"/>
+    <line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#fff" stroke-opacity="0.08"/>
+    ${bars}${cursorLines(H)}
+  </svg><span class="chart-label">Time per move</span><div class="chart-tip"></div>`;
+  updateChartCursors();
+}
+
+function updateChartCursors(hoverIn?: string) {
+  const n = Math.max(1, fens.length - 1);
+  for (const id of ['graph', 'clockchart']) {
+    const g = document.getElementById(id);
+    const svg = g?.querySelector('svg');
+    if (!g || !svg) continue;
+    const W = g.clientWidth || 600;
+    const cx = String((current / n) * W);
+    const cur = svg.querySelector('.cursor')!;
+    cur.setAttribute('x1', cx);
+    cur.setAttribute('x2', cx);
+    const hov = svg.querySelector('.hover')!;
+    const tip = g.querySelector<HTMLElement>('.chart-tip')!;
+    if (hoverPly < 0) {
+      hov.setAttribute('visibility', 'hidden');
+      tip.style.opacity = '0';
+      continue;
+    }
+    const hx = (hoverPly / n) * W;
+    hov.setAttribute('visibility', 'visible');
+    hov.setAttribute('x1', String(hx));
+    hov.setAttribute('x2', String(hx));
+    if (id !== hoverIn) {
+      tip.style.opacity = '0';
+      continue;
+    }
+    let text = hoverPly === 0 ? 'Start' : escapeHtml(moveLabel(hoverPly - 1));
+    if (id === 'graph') {
+      const ev = evals[hoverPly];
+      if (ev) text += ` <span class="num">${formatEval(ev)}</span>`;
+    } else if (hoverPly > 0 && clocks) {
+      const c = clocks[hoverPly - 1];
+      text += ` <span class="num">${formatClock(c.spent)} · ${formatClock(c.left)} left</span>`;
+    }
+    tip.innerHTML = text;
+    tip.style.opacity = '1';
+    tip.style.left = `${Math.max(60, Math.min(W - 60, hx))}px`;
   }
-  const hx = (graphHover / n) * W;
-  hov.setAttribute('visibility', 'visible');
-  hov.setAttribute('x1', String(hx));
-  hov.setAttribute('x2', String(hx));
-  const label = graphHover === 0 ? 'Start' : `${moveNumber(graphHover - 1)} ${plies[graphHover - 1].san}`;
-  const ev = evals[graphHover];
-  tip.innerHTML = `${escapeHtml(label)}${ev ? ` <span class="num">${formatEval(ev)}</span>` : ''}`;
-  tip.style.opacity = '1';
-  tip.style.left = `${Math.max(40, Math.min(W - 40, hx))}px`;
 }
 
 /* ============================== Navigation ============================== */
 
-function go(ply: number) {
+function go(ply: number, showMoves = true) {
   current = Math.max(0, Math.min(plies.length, ply));
+  if (showMoves && tab !== 'moves') setTab('moves');
   update();
 }
