@@ -21,27 +21,26 @@ async function activeTabState(): Promise<PageState> {
 
 function shell(inner: string, links = true) {
   app.innerHTML = `<div class="wrap">
-    <div class="head">${logoMark(22)}<span>Blundr</span></div>
-    ${inner}
-    ${
+    <div class="head">${logoMark(20)}<span>Blundr</span>${
       links
-        ? `<div class="links"><a href="games.html" target="_blank">${ICON.games}My games</a><a href="options.html" target="_blank">${ICON.settings}Settings</a></div>`
+        ? `<nav class="links"><a href="games.html" target="_blank">${ICON.games}My games</a><a href="options.html" target="_blank" title="Settings" aria-label="Settings">${ICON.settings}</a></nav>`
         : ''
-    }
+    }</div>
+    ${inner}
   </div>`;
 }
 
-function gameCard(eyebrow: string, game: GameRecord, cta: string) {
+function gameCard(label: string, game: GameRecord, cta: string) {
   const outcome = outcomeFor(game.result, game.userColor);
   const tc = formatTimeControl(game.timeControl);
   const meta = [game.userColor ? `vs ${opponentOf(game)}` : `${game.white.name} vs ${game.black.name}`, tc, formatDate(game.endedAt)]
     .filter(Boolean)
     .join(' · ');
   shell(`<div class="panel">
-    <div class="eyebrow">${eyebrow}</div>
+    <div class="label">${label}</div>
     <div class="title"><span class="dot ${outcome}"></span>${escapeHtml(resultHeadline(game))}</div>
     <div class="meta">${escapeHtml(meta)}</div>
-    <button class="btn primary" id="review">${cta} ${ICON.arrowRight}</button>
+    <button class="btn primary" id="review">${cta}</button>
   </div>`);
   document.getElementById('review')!.addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'open-review', game } satisfies Message);

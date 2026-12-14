@@ -103,6 +103,8 @@ export interface Settings {
   pieceSet: PieceSet;
   /** Move sounds on the review board. */
   sounds: boolean;
+  /** Volume of the board sounds, 0 to 1. */
+  soundVolume: number;
 }
 
 /** What the content script knows about the current Chess.com tab. */

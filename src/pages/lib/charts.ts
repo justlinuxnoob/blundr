@@ -66,10 +66,10 @@ export function lineChart(
 
     const grid = ticks
       .map((v) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}" stroke="#fff" stroke-opacity="0.06"/>
-        <text x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6c6c7b">${escapeHtml(fmt(v))}</text>`)
+        <text x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#8a8a93">${escapeHtml(fmt(v))}</text>`)
       .join('');
     const xl = xLabels
-      .map((t, i) => `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === xLabels.length - 1 ? 'end' : 'middle'}" font-size="11" fill="#6c6c7b">${fmtDate(t, span)}</text>`)
+      .map((t, i) => `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === xLabels.length - 1 ? 'end' : 'middle'}" font-size="11" fill="#8a8a93">${fmtDate(t, span)}</text>`)
       .join('');
     const body = series
       .map((s) => {
@@ -110,7 +110,7 @@ export function lineChart(
       hl.setAttribute('x1', String(x(best.p.t)));
       hl.setAttribute('x2', String(x(best.p.t)));
       hl.setAttribute('visibility', 'visible');
-      hd.innerHTML = shown.map((n) => `<circle cx="${x(n.p.t)}" cy="${y(n.p.v)}" r="3.5" fill="${n.s.color}" stroke="#15151c" stroke-width="1.5"/>`).join('');
+      hd.innerHTML = shown.map((n) => `<circle cx="${x(n.p.t)}" cy="${y(n.p.v)}" r="3.5" fill="${n.s.color}" stroke="#161618" stroke-width="1.5"/>`).join('');
       tip.innerHTML = `${fmtDate(best.p.t, 0)} · ${shown.map((n) => `<span style="color:${n.s.color}">${escapeHtml(n.s.label)} ${escapeHtml(fmt(n.p.v))}</span>`).join(' · ')}`;
       tip.style.left = `${Math.max(90, Math.min(W - 90, x(best.p.t)))}px`;
       tip.style.top = `-6px`;

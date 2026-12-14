@@ -12,6 +12,18 @@ import { lineChart } from './lib/charts';
 
 const app = document.getElementById('app')!;
 renderTopbar('stats');
+app.innerHTML = skeletonHtml();
+
+/** Placeholder layout while the games load. */
+function skeletonHtml(): string {
+  const t = (w: string, h = 12) => `<span class="sk text" style="width:${w};height:${h}px"></span>`;
+  const kpi = `<div class="card panel kpi">${t('72px', 30)}<div style="margin-top:10px">${t('96px')}</div></div>`;
+  return `<div class="page wide" aria-busy="true">
+    <div class="page-head"><div><h1>Stats</h1><p>${t('160px')}</p></div></div>
+    <div class="kpis">${kpi.repeat(3)}</div>
+    <div class="card panel" style="margin-top:12px">${t('64px', 14)}<span class="sk sk-chart"></span></div>
+  </div>`;
+}
 
 const TC_COLOR: Record<TimeClass, string> = { bullet: '#F2A93B', blitz: '#6E9BD1', rapid: '#26C281', daily: '#B39A7C' };
 const TC_LABEL: Record<TimeClass, string> = { bullet: 'Bullet', blitz: 'Blitz', rapid: 'Rapid', daily: 'Daily' };
@@ -123,7 +135,7 @@ async function render() {
       <div class="card panel">
         <h3>Results</h3><p class="sub">Win · draw · loss</p>
         ${wdlRow('Overall', r.overall)}${wdlRow('As White', r.white)}${wdlRow('As Black', r.black)}
-        <div class="legend" style="margin-top:12px"><span><i style="background:#26c281"></i>Win</span><span><i style="background:#8b8b99"></i>Draw</span><span><i style="background:#eb4d4b"></i>Loss</span></div>
+        <div class="legend" style="margin-top:12px"><span><i style="background:#26c281"></i>Win</span><span><i style="background:#6e6e77"></i>Draw</span><span><i style="background:#c9403e"></i>Loss</span></div>
       </div>
 
       <div class="card panel">
@@ -160,7 +172,7 @@ async function render() {
     </div>
     <div class="stats-grid" style="margin-top:12px">
       <div class="card panel span2">
-        <div class="section-title" style="margin:0 0 12px"><h3>Accuracy</h3><div class="legend"><span><i style="background:#6c6c7b"></i>Each game</span><span><i style="background:#ededf2"></i>10-game average</span></div></div>
+        <div class="section-title" style="margin:0 0 12px"><h3>Accuracy</h3><div class="legend"><span><i style="background:#6e6e77"></i>Each game</span><span><i style="background:#ededef"></i>10-game average</span></div></div>
         <div class="chart-box" id="c-acc"></div>
       </div>
       <div class="card panel">
@@ -215,8 +227,8 @@ async function render() {
     lineChart(
       ca,
       [
-        { label: 'Game', color: '#6c6c7b', points: a.accuracy.map((p) => ({ t: p.t, v: p.value })), dots: true },
-        { label: 'Average', color: '#ededf2', points: rollingAverage(a.accuracy).map((p) => ({ t: p.t, v: p.value })), width: 2 },
+        { label: 'Game', color: '#6e6e77', points: a.accuracy.map((p) => ({ t: p.t, v: p.value })), dots: true },
+        { label: 'Average', color: '#ededef', points: rollingAverage(a.accuracy).map((p) => ({ t: p.t, v: p.value })), width: 2 },
       ],
       { height: 200, yMin: 0, yMax: 100, yFormat: (v) => v.toFixed(0) },
     );

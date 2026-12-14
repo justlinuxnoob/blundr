@@ -24,6 +24,19 @@ import { blockedHtml, confirmDialog, renderTopbar, toast } from './lib/chrome-ui
 
 const app = document.getElementById('app')!;
 renderTopbar('games');
+app.innerHTML = skeletonHtml();
+
+/** Placeholder rows while the games load. */
+function skeletonHtml(): string {
+  const t = (w: string, h = 12) => `<span class="sk text" style="width:${w};height:${h}px"></span>`;
+  const row = (i: number) => `<div class="trow sk-row" aria-hidden="true" style="opacity:${1 - i * 0.1}">
+      ${t('56px')}<span class="sk-players">${t('62%')}${t('48%')}</span>${t('44px', 20)}${t('72px', 16)}<span class="sk-players">${t('70%')}${t('36px', 10)}</span><span></span></div>`;
+  return `<div class="page wide" aria-busy="true">
+    <div class="page-head"><div><h1>My games</h1><p>${t('140px', 12)}</p></div></div>
+    <div class="filters">${t('220px', 34)}${t('150px', 34)}${t('120px', 34)}</div>
+    <div class="card table"><div class="thead"><span>Date</span><span>Players</span><span>Result</span><span>Accuracy</span><span>Opening</span><span></span></div>
+    ${Array.from({ length: 8 }, (_, i) => row(i)).join('')}</div></div>`;
+}
 
 const PAGE = 100;
 const SYNC_EVERY = 60 * 60 * 1000;

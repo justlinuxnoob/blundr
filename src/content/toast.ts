@@ -59,7 +59,7 @@ export function showToast(game: GameRecord, onReview: () => void) {
       <div class="body">
         <div class="result"><span class="dot ${outcome}"></span><span class="headline">${escapeHtml(resultHeadline(game))}</span></div>
         <div class="meta">${metaHtml(game)}</div>
-        <button class="btn review">Review game ${ICON.arrowRight}</button>
+        <button class="btn review">Review game</button>
       </div>
       <div class="timer"><i style="animation-duration:${AUTO_HIDE_MS}ms"></i></div>
     </div>`;

@@ -1,130 +1,75 @@
-// Generates the board sounds in public/sounds/ (16-bit mono WAV).
-// The sounds are synthesized here, so they are original and free of third-party
-// licenses: released under CC0 like this script. Run: npm run sounds
-import { mkdir, writeFile } from 'node:fs/promises';
-import { resolve, dirname } from 'node:path';
+// Builds the board sounds in public/sounds/ from Kenney's CC0 recordings.
+//
+// Sources (both CC0, https://kenney.nl):
+//   Impact Sounds     https://kenney.nl/assets/impact-sounds     impactWood_light_*.ogg
+//   Interface Sounds  https://kenney.nl/assets/interface-sounds  glass_*.ogg, confirmation_001.ogg
+//
+// Download and unzip both packs, then run:
+//   npm run sounds -- <impact-sounds folder> <interface-sounds folder>
+// Needs ffmpeg with libvorbis. Output: small mono Ogg Vorbis files, quiet peaks.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, statSync } from 'node:fs';
+import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const RATE = 24000;
+const [impactDir, ifaceDir] = process.argv.slice(2);
+if (!impactDir || !ifaceDir) {
+  console.error('Usage: npm run sounds -- <impact-sounds folder> <interface-sounds folder>');
+  process.exit(1);
+}
 const out = resolve(dirname(fileURLToPath(import.meta.url)), '../public/sounds');
+mkdirSync(out, { recursive: true });
 
-/** Deterministic noise, so every run writes the same bytes. */
-function noise(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 2 ** 31 - 1;
-  };
-}
+const wood = (n) => join(impactDir, 'Audio', `impactWood_light_00${n}.ogg`);
+/** The wood knocks are over after ~0.2 s; the rest of each file is near-silence. */
+const WOOD_LEN = 0.2;
+const ui = (name) => join(ifaceDir, 'Audio', `${name}.ogg`);
 
-const buf = (ms) => new Float32Array(Math.round((RATE * ms) / 1000));
+/**
+ * One layer: a source file, cut to its first sound, pitched by `rate`
+ * (1.1 = 10% higher and shorter), delayed by `at` ms, scaled by `gain`, cut to `len` s.
+ */
+const layer = (file, { at = 0, gain = 1, rate = 1, len = 1 } = {}) => ({ file, at, gain, rate, len });
 
-/** A wooden knock: a few damped resonances plus a short filtered click. */
-function knock(b, at, { pitch = 1, gain = 1, bright = 1, seed = 1 } = {}) {
-  const start = Math.round((RATE * at) / 1000);
-  const modes = [
-    [190 * pitch, 0.032, 0.55],
-    [410 * pitch, 0.02, 0.7],
-    [1180 * pitch, 0.009, 0.32 * bright],
-    [2550 * pitch, 0.004, 0.16 * bright],
-  ];
-  const rnd = noise(seed);
-  let lp = 0;
-  for (let i = 0; start + i < b.length; i++) {
-    const t = i / RATE;
-    let v = 0;
-    for (const [f, decay, a] of modes) v += a * Math.sin(2 * Math.PI * f * t) * Math.exp(-t / decay);
-    // the click: noise smoothed by a one-pole low-pass, gone after ~4 ms
-    lp += 0.35 * (rnd() - lp);
-    v += 0.9 * bright * lp * Math.exp(-t / 0.0012);
-    const attack = Math.min(1, i / (RATE * 0.0006));
-    b[start + i] += gain * attack * v;
-    if (t > 0.25) break;
-  }
-}
-
-/** A soft bell tone (sine with two partials). */
-function bell(b, at, freq, { gain = 0.3, decay = 0.18 } = {}) {
-  const start = Math.round((RATE * at) / 1000);
-  for (let i = 0; start + i < b.length; i++) {
-    const t = i / RATE;
-    const env = Math.min(1, i / (RATE * 0.004)) * Math.exp(-t / decay);
-    const v = Math.sin(2 * Math.PI * freq * t) + 0.35 * Math.sin(2 * Math.PI * freq * 2.01 * t) + 0.12 * Math.sin(2 * Math.PI * freq * 3.02 * t);
-    b[start + i] += gain * env * v;
-  }
-}
-
-function normalize(b, peak) {
-  let max = 0;
-  for (const v of b) max = Math.max(max, Math.abs(v));
-  const k = max ? peak / max : 1;
-  // short fade-out so no file ends on a click
-  const fade = Math.round(RATE * 0.01);
-  for (let i = 0; i < b.length; i++) b[i] *= k * Math.min(1, (b.length - i) / fade);
-  return b;
-}
-
-function wav(samples) {
-  const data = Buffer.alloc(samples.length * 2);
-  samples.forEach((v, i) => data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), i * 2));
-  const h = Buffer.alloc(44);
-  h.write('RIFF', 0);
-  h.writeUInt32LE(36 + data.length, 4);
-  h.write('WAVEfmt ', 8);
-  h.writeUInt32LE(16, 16);
-  h.writeUInt16LE(1, 20); // PCM
-  h.writeUInt16LE(1, 22); // mono
-  h.writeUInt32LE(RATE, 24);
-  h.writeUInt32LE(RATE * 2, 28);
-  h.writeUInt16LE(2, 32);
-  h.writeUInt16LE(16, 34);
-  h.write('data', 36);
-  h.writeUInt32LE(data.length, 40);
-  return Buffer.concat([h, data]);
-}
-
-const sounds = {
-  move() {
-    const b = buf(140);
-    knock(b, 0, { seed: 3 });
-    return normalize(b, 0.6);
-  },
-  capture() {
-    const b = buf(180);
-    knock(b, 0, { pitch: 1.12, bright: 1.6, seed: 7 });
-    knock(b, 38, { pitch: 0.92, gain: 0.55, bright: 1.3, seed: 11 });
-    return normalize(b, 0.75);
-  },
-  castle() {
-    const b = buf(250);
-    knock(b, 0, { seed: 5 });
-    knock(b, 105, { pitch: 0.9, gain: 0.85, seed: 9 });
-    return normalize(b, 0.6);
-  },
-  check() {
-    const b = buf(320);
-    knock(b, 0, { pitch: 1.05, bright: 1.3, seed: 13 });
-    bell(b, 18, 1046.5, { gain: 0.22, decay: 0.09 });
-    return normalize(b, 0.65);
-  },
-  promote() {
-    const b = buf(420);
-    knock(b, 0, { seed: 17 });
-    bell(b, 40, 784, { gain: 0.2, decay: 0.12 });
-    bell(b, 130, 1175, { gain: 0.2, decay: 0.16 });
-    return normalize(b, 0.6);
-  },
-  end() {
-    const b = buf(900);
-    bell(b, 0, 659.3, { gain: 0.35, decay: 0.3 });
-    bell(b, 160, 987.8, { gain: 0.3, decay: 0.36 });
-    return normalize(b, 0.5);
-  },
+/** peak: target peak in dBFS (quiet on purpose). ms: total length. */
+const SOUNDS = {
+  move: { peak: -9, ms: 140, layers: [layer(wood(1), { len: WOOD_LEN })] },
+  // sharper than a move: higher pitch, a second knock right after (the captured piece)
+  capture: { peak: -7.5, ms: 170, hp: 160, layers: [layer(wood(3), { len: WOOD_LEN, rate: 1.2 }), layer(wood(0), { len: WOOD_LEN, at: 22, gain: 0.55, rate: 1.08 })] },
+  castle: { peak: -9, ms: 260, layers: [layer(wood(2), { len: WOOD_LEN }), layer(wood(4), { len: WOOD_LEN, at: 115, gain: 0.85, rate: 0.96 })] },
+  // a move plus a soft glass tone
+  check: { peak: -8.5, ms: 300, layers: [layer(wood(1), { len: WOOD_LEN }), layer(ui('glass_001'), { at: 12, gain: 0.22 })] },
+  promote: { peak: -8.5, ms: 320, layers: [layer(wood(0), { len: WOOD_LEN }), layer(ui('glass_002'), { at: 35, gain: 0.2 }), layer(ui('glass_001'), { at: 110, gain: 0.16, rate: 1.26 })] },
+  // short rising four-note chime
+  end: { peak: -14, ms: 420, layers: [layer(ui('confirmation_001'))] },
 };
 
-await mkdir(out, { recursive: true });
-for (const [name, make] of Object.entries(sounds)) {
-  const file = wav(make());
-  await writeFile(resolve(out, `${name}.wav`), file);
-  console.log(`${name}.wav ${(file.length / 1024).toFixed(1)} KB`);
+function build(name, { peak, ms, hp = 70, layers }) {
+  const args = ['-v', 'error', '-y'];
+  for (const l of layers) args.push('-i', l.file);
+  const chains = layers.map((l, i) => {
+    const f = [
+      'aformat=channel_layouts=mono',
+      'silenceremove=start_periods=1:start_threshold=-45dB', // start on the hit
+      'aresample=48000',
+      `atrim=0:${l.len}`,
+      'areverse,afade=t=in:d=0.03,areverse', // fade each layer's own tail: no click where it ends
+    ];
+    if (l.rate !== 1) f.push(`asetrate=${Math.round(48000 * l.rate)}`, 'aresample=48000');
+    f.push(`volume=${l.gain}`);
+    if (l.at) f.push(`adelay=${l.at}`);
+    return `[${i}:a]${f.join(',')}[l${i}]`;
+  });
+  const mix = layers.length > 1 ? `${layers.map((_, i) => `[l${i}]`).join('')}amix=inputs=${layers.length}:normalize=0:duration=longest,` : `[l0]`;
+  const tail = `highpass=f=${hp},atrim=0:${ms / 1000},afade=t=out:st=${(ms - 40) / 1000}:d=0.04`;
+  const pre = `${chains.join(';')};${layers.length > 1 ? mix : '[l0]'}${tail}`;
+
+  // Pass 1: measure the peak. Pass 2: write it with the target peak.
+  const log = spawnSync('ffmpeg', [...args, '-v', 'info', '-filter_complex', `${pre},volumedetect`, '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+  const max = Number(/max_volume: (-?[\d.]+) dB/.exec(log)?.[1] ?? 0);
+  const file = join(out, `${name}.ogg`);
+  execFileSync('ffmpeg', [...args, '-filter_complex', `${pre},volume=${(peak - max).toFixed(2)}dB`, '-c:a', 'libvorbis', '-q:a', '4', '-ac', '1', file]);
+  console.log(`${name}.ogg  ${(statSync(file).size / 1024).toFixed(1)} KB  peak ${peak} dBFS`);
 }
+
+for (const [name, spec] of Object.entries(SOUNDS)) build(name, spec);

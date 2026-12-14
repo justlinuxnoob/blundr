@@ -7,12 +7,14 @@ export const DEFAULT_SETTINGS: Settings = {
   boardTheme: 'slate',
   pieceSet: 'cburnett',
   sounds: true,
+  soundVolume: 0.7,
 };
 
 export async function getSettings(): Promise<Settings> {
   const { settings } = await chrome.storage.local.get('settings');
   const merged = { ...DEFAULT_SETTINGS, ...((settings ?? {}) as Partial<Settings>) };
   if (!(merged.depth === 'normal' || merged.depth === 'deep')) merged.depth = 'normal'; // "fast" was removed
+  if (!(typeof merged.soundVolume === 'number' && merged.soundVolume >= 0 && merged.soundVolume <= 1)) merged.soundVolume = DEFAULT_SETTINGS.soundVolume;
   return merged;
 }
 

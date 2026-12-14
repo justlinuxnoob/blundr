@@ -86,11 +86,12 @@ initBoardLook((next) => {
   if (!settings) return;
   settings = { ...settings, ...next };
   sounds?.setEnabled(settings.sounds);
+  sounds?.setVolume(settings.soundVolume);
 });
 
 void (async () => {
   settings = await getSettings();
-  sounds = new Sounds(settings.sounds);
+  sounds = new Sounds(settings.sounds, settings.soundVolume);
   // Fair play: never run while a game is being played in any Chess.com tab.
   watchGameInProgress((playing) => {
     if (playing) {
@@ -121,9 +122,19 @@ function showMessage(title: string, body: string) {
     <p style="margin-top:20px"><a class="btn" href="games.html">${ICON.games} My games</a></p></div></div>`;
 }
 
+/** Placeholder shaped like the review page while the game is read. */
+function loadingHtml(): string {
+  const line = (w: string, h = 10) => `<span class="sk" style="width:${w};height:${h}px"></span>`;
+  return `<div class="loading" aria-busy="true" aria-label="Loading game">
+    <div class="sk-stage"><div class="sk-player">${line('160px', 12)}</div><span class="sk sk-board"></span><div class="sk-player">${line('140px', 12)}</div></div>
+    <div class="card sk-side">${line('150px', 30)}${line('100%', 64)}${line('100%', 40)}${line('60%', 12)}${line('100%', 92)}${line('80%', 12)}${line('70%', 12)}</div>
+  </div>`;
+}
+
 async function start() {
   if (!gameId) return showMessage('No game selected', 'Open a game from My games, or finish a game on Chess.com.');
-  app.innerHTML = `<div class="loading"><div class="spinner"></div>Loading game</div>`;
+  app.innerHTML = loadingHtml();
+  sizeBoard();
 
   const saved = await getReview(gameId);
   if (saved) {
@@ -324,6 +335,7 @@ function mount() {
       <div class="tab-body" id="tab-overview">
         <div class="section" id="summary"></div>
         <div class="section" id="moments"></div>
+        <div class="section" id="counts"></div>
       </div>
       <div class="tab-body" id="tab-moves">
         <div class="section insight" id="insight"></div>
@@ -453,6 +465,15 @@ const STACK_W = 960;
 /** Sizes the board to fill the window next to the side panel (or above it on narrow windows). */
 function layout() {
   if (!app.querySelector('.review')) return;
+  sizeBoard();
+  cg?.redrawAll();
+  update();
+  renderGraph();
+  renderClockChart();
+}
+
+/** Sets --board, --side and --pad for the window size. */
+function sizeBoard() {
   const W = innerWidth;
   const pad = W < 1200 ? 16 : 24;
   const evalW = 36; // eval bar + gap
@@ -470,10 +491,6 @@ function layout() {
   size = Math.max(288, Math.floor(size / 8) * 8);
   document.documentElement.style.setProperty('--board', `${size}px`);
   document.documentElement.style.setProperty('--pad', `${pad}px`);
-  cg?.redrawAll();
-  update();
-  renderGraph();
-  renderClockChart();
 }
 
 /* ============================== Rendering ============================== */
@@ -515,11 +532,13 @@ function renderOverview() {
       : `<span class="pill ${outcome}">${outcome === 'win' ? 'Win' : 'Loss'} · ${resultText()}</span>`;
   const head = `<div class="sum-head"><div class="opening">${escapeHtml(opening ?? 'Unknown opening')}</div>${pill}</div>`;
   const moments = document.getElementById('moments')!;
+  const countsEl = document.getElementById('counts')!;
 
   if (analysisError) {
     el.innerHTML = `${head}<div class="error"><p>Analysis stopped: ${escapeHtml(analysisError)}</p><button class="btn" id="retry">${ICON.refresh} Try again</button></div>`;
     el.querySelector('#retry')!.addEventListener('click', () => void analyze());
     moments.innerHTML = '';
+    countsEl.innerHTML = '';
     return;
   }
   const refining = document.getElementById('refining');
@@ -529,8 +548,10 @@ function renderOverview() {
       <div class="progress">
         <div class="progress-top"><span>Analyzing <span class="num" id="prog-count"></span></span></div>
         <div class="bar"><i id="prog-bar"></i></div>
-      </div>`;
-    moments.innerHTML = '';
+      </div>
+      <div class="acc-row sk-acc">${'<div class="acc"><span class="sk text" style="width:70%"></span><span class="sk" style="width:55%;height:28px"></span></div>'.repeat(2)}</div>`;
+    moments.innerHTML = `<div class="sec-title">Key moments</div>${'<div class="moment" aria-hidden="true"><span class="sk" style="width:18px;height:18px;border-radius:50%"></span><span class="sk text" style="flex:1;margin-top:3px"></span></div>'.repeat(3)}`;
+    countsEl.innerHTML = '';
     return;
   }
 
@@ -548,11 +569,14 @@ function renderOverview() {
       <span class="num b">${counts.black[c]}</span></div>`,
   ).join('');
   el.innerHTML = `${head}
-    <div class="acc-row">${acc('white')}${acc('black')}</div>
-    <div class="counts">${rows}</div>
+    <div class="acc-row">${acc('white')}${acc('black')}</div>`;
+  countsEl.innerHTML = `<div class="counts"><div class="counts-head"><span>White</span><span></span><span>Black</span></div>${rows}</div>
     <div class="sum-foot"><span class="muted small">Stockfish 19 · ${escapeHtml(reviewLabel)}</span>
       ${done ? `<button class="btn ghost small-btn" id="rerun" title="Analyze again with your depth setting">${ICON.refresh} Re-analyze</button>` : ''}</div>`;
-  el.querySelector('#rerun')?.addEventListener('click', () => {
+  countsEl.querySelector('#rerun')?.addEventListener('click', () => {
+    // Clear the flags first: the renders below must not total up the evals being cleared.
+    done = false;
+    quickDone = false;
     evals = evals.map(() => undefined);
     moves = moves.map(() => undefined);
     renderMoveList();
@@ -941,10 +965,10 @@ function renderGraph() {
     })
     .join('');
   g.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-    <rect width="${W}" height="${H}" fill="#24242e"/>
-    ${area ? `<path d="${area}" fill="#e4e4ec"/>` : ''}
-    <line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="#8b8b99" stroke-opacity="0.35" stroke-dasharray="3 4"/>
-    ${line ? `<path d="${line}" fill="none" stroke="#b9b9c6" stroke-width="1.25"/>` : ''}
+    <rect width="${W}" height="${H}" fill="#2b2b2f"/>
+    ${area ? `<path d="${area}" fill="#e6e6e9"/>` : ''}
+    <line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="#8a8a93" stroke-opacity="0.35" stroke-dasharray="3 4"/>
+    ${line ? `<path d="${line}" fill="none" stroke="#bdbdc3" stroke-width="1.25"/>` : ''}
     ${dots}${cursorLines(H)}
   </svg><div class="chart-tip"></div>`;
   updateChartCursors();
@@ -975,7 +999,7 @@ function renderClockChart() {
     })
     .join('');
   g.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-    <rect width="${W}" height="${H}" fill="#1b1b24"/>
+    <rect width="${W}" height="${H}" fill="#1b1b1e"/>
     <line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#fff" stroke-opacity="0.08"/>
     ${bars}${cursorLines(H)}
   </svg><div class="chart-tip"></div>`;

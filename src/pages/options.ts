@@ -7,6 +7,8 @@ import { clearPendingGames, getSettings, saveSettings } from '../shared/storage'
 import type { BoardTheme, DepthSetting, PieceSet, Settings } from '../shared/types';
 import { confirmDialog, renderTopbar, toast } from './lib/chrome-ui';
 import { BOARD_THEMES, PIECE_SETS, boardSvg, initBoardLook, pieceUrl } from './lib/board-look';
+import { Sounds } from './lib/sound';
+import { ICON } from '../shared/icons';
 
 const app = document.getElementById('app')!;
 renderTopbar('settings');
@@ -18,6 +20,7 @@ const DEPTH_INFO: Record<DepthSetting, string> = {
 };
 
 let settings: Settings;
+let preview: Sounds | null = null;
 
 async function render() {
   settings = await getSettings();
@@ -50,7 +53,12 @@ async function render() {
 
       <div class="section">
         <div><h3>Sounds</h3><p>Play move, capture and check sounds on the review board.</p></div>
-        <label class="switch"><input type="checkbox" id="sounds" ${settings.sounds ? 'checked' : ''}><span class="track"></span></label>
+        <div class="section-end">
+          <label class="volume ${settings.sounds ? '' : 'off'}" id="volume-wrap" title="Volume">${ICON.volume}
+            <input type="range" class="range" id="volume" min="0" max="100" step="5" value="${Math.round(settings.soundVolume * 100)}" aria-label="Sound volume" ${settings.sounds ? '' : 'disabled'} style="--v:${Math.round(settings.soundVolume * 100)}%">
+            <output class="num" id="volume-out">${Math.round(settings.soundVolume * 100)}%</output></label>
+          <label class="switch"><input type="checkbox" id="sounds" ${settings.sounds ? 'checked' : ''} aria-label="Sounds"><span class="track"></span></label>
+        </div>
       </div>
 
       <div class="section stack">
@@ -102,8 +110,25 @@ async function render() {
     await saveSettings({ autoPopup: (e.target as HTMLInputElement).checked });
     toast('Saved');
   });
+  const volume = document.getElementById('volume') as HTMLInputElement;
   document.getElementById('sounds')!.addEventListener('change', async (e) => {
-    await saveSettings({ sounds: (e.target as HTMLInputElement).checked });
+    const on = (e.target as HTMLInputElement).checked;
+    volume.disabled = !on;
+    document.getElementById('volume-wrap')!.classList.toggle('off', !on);
+    await saveSettings({ sounds: on });
+    toast('Saved');
+  });
+  volume.addEventListener('input', () => {
+    volume.style.setProperty('--v', `${volume.value}%`);
+    document.getElementById('volume-out')!.textContent = `${volume.value}%`;
+  });
+  volume.addEventListener('change', async () => {
+    const v = Number(volume.value) / 100;
+    await saveSettings({ soundVolume: v });
+    // Let the new level be heard: a move sound at that volume.
+    preview ??= new Sounds(true, v);
+    preview.setVolume(v);
+    void preview.playWhenReady('move');
     toast('Saved');
   });
   document.getElementById('exploreEval')!.addEventListener('change', async (e) => {
