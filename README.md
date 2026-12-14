@@ -98,9 +98,9 @@ Chess.com does not allow assistance during a game. Blundr is built around that:
 
 ## Install (unpacked)
 
-1. Build it (below).
+1. Download the latest `blundr-x.y.z.zip` from [Releases](https://github.com/justlinuxnoob/blundr/releases/latest) and unzip it (or build it yourself, below).
 2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and select the `dist/` folder.
+3. Click **Load unpacked** and select the unzipped folder (or `dist/` if you built it).
 4. Pin Blundr from the puzzle-piece menu.
 
 ## Build and test
