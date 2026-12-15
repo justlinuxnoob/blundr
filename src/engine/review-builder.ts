@@ -2,7 +2,7 @@ import { Chess } from 'chess.js';
 import { emptyCounts, gameAccuracy, moveAccuracy } from '../shared/analysis';
 import { gameRating } from '../shared/game-rating';
 import { clockData } from '../shared/moments';
-import { lookupBook } from '../shared/openings';
+import { bookName, isBookPosition } from '../shared/openings';
 import type { Color, GameRecord, MoveReview, PositionEval, SavedReview } from '../shared/types';
 import { GameAnalysis, type MoveResult } from './analyzer';
 import type { Budget } from './engine';
@@ -39,12 +39,11 @@ export function parseGame(rec: GameRecord): ParsedGame | null {
   }
   const hist = chess.history({ verbose: true });
   const fens = [hist[0]?.before ?? chess.fen(), ...hist.map((m) => m.after)];
-  let inBook = true;
   let opening: string | undefined;
   const plies: ParsedPly[] = hist.map((m) => {
-    const bookName = inBook ? lookupBook(m.after) : undefined;
-    inBook = !!bookName;
-    if (bookName) opening = bookName;
+    // Any move that reaches a known opening position is Book, also after a transposition.
+    const book = isBookPosition(m.after);
+    if (book) opening = bookName(m.after) ?? opening;
     return {
       san: m.san,
       uci: m.lan,
@@ -53,7 +52,7 @@ export function parseGame(rec: GameRecord): ParsedGame | null {
       color: m.color === 'w' ? 'white' : 'black',
       fenBefore: m.before,
       fenAfter: m.after,
-      book: !!bookName,
+      book,
       captured: !!m.captured,
     };
   });

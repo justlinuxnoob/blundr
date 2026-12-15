@@ -1,0 +1,64 @@
+name: Wrong move label
+description: A move got the wrong classification (Brilliant, Great, Miss, Book, ...). Opened from "Wrong label?" on the review page.
+title: "Wrong label: "
+labels: ["wrong label"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! The fields below were filled in by Blundr. They describe the position only: no player names or game links. Please don't add any.
+  - type: input
+    id: fen
+    attributes:
+      label: Position (FEN, before the move)
+    validations:
+      required: true
+  - type: input
+    id: move
+    attributes:
+      label: Move
+    validations:
+      required: true
+  - type: input
+    id: label
+    attributes:
+      label: Blundr's label
+    validations:
+      required: true
+  - type: dropdown
+    id: expected
+    attributes:
+      label: What it should be
+      options:
+        - Brilliant
+        - Great
+        - Best
+        - Excellent
+        - Good
+        - Book
+        - Inaccuracy
+        - Mistake
+        - Miss
+        - Blunder
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Engine
+      description: Eval before → after and the best move, as Blundr showed them.
+  - type: input
+    id: rating
+    attributes:
+      label: Mover's rating
+      description: Rounded to 100. Blundr's thresholds depend on rating.
+  - type: input
+    id: version
+    attributes:
+      label: Blundr version and analysis depth
+  - type: textarea
+    id: why
+    attributes:
+      label: Why do you think so?
+      description: For example what chess.com or Lichess says about the move.

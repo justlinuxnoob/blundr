@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { classifyMove, effectiveSacrifice, isFreeCapture, sacrificeInfo, sacrificeSize } from '../src/shared/classify';
-import { CLASSIFY } from '../src/shared/classify-config';
 import type { PositionEval } from '../src/shared/types';
 import { operaMove } from './opera';
 
@@ -206,7 +205,7 @@ describe('Brilliant', () => {
     expect(r.classification).not.toBe('brilliant');
   });
 
-  it(`a 1-pawn sacrifice counts below ${CLASSIFY.brilliant.lowRatedBelow}, not above`, () => {
+  it('a 1-pawn sacrifice in the opening is not Brilliant at any rating (1.7 counted it below 1200)', () => {
     const base = {
       fenBefore: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
       uci: 'f2f4',
@@ -215,7 +214,7 @@ describe('Brilliant', () => {
       post: ev(0.55),
       isBook: false,
     };
-    expect(classifyMove({ ...base, rating: 900 }).classification).toBe('brilliant');
+    expect(classifyMove({ ...base, rating: 900 }).classification).toBe('best');
     expect(classifyMove({ ...base, rating: 1600 }).classification).toBe('best');
   });
 

@@ -113,8 +113,8 @@ const HAND_BUILT: RegressionCase[] = [
     post: mate(1, { pv: ['d7b8', 'd1d8'] }),
   },
   {
-    name: "King's Gambit 2.f4 below 1200 (newer players get pawn sacrifices)",
-    brilliant: true,
+    name: "King's Gambit 2.f4 below 1200 (1.7 counted a single pawn below 1200; now no rating does)",
+    brilliant: false,
     rating: 900,
     ...agree('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'f2f4', 30),
   },

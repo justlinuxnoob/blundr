@@ -27,6 +27,8 @@ import type { Classification, Color, GameRecord, MoveReview, PositionEval, Setti
 import { blockedHtml, renderTopbar } from './lib/chrome-ui';
 import { initBoardLook } from './lib/board-look';
 import { Sounds, soundForSan } from './lib/sound';
+import { wrongLabelUrl } from '../shared/report-link';
+import { isBookPosition } from '../shared/openings';
 
 /* ============================== State ============================== */
 
@@ -777,7 +779,27 @@ function renderInsight() {
       ${classIcon(m.classification, 22)}
       <span class="ins-text"><b>${escapeHtml(moveLabel(k))}</b> <span class="ccol">${PHRASE[m.classification]}</span></span>${evalChip}
     </div>
-    <p class="muted small num">${meta.join(' · ')}${isTimeTrouble(m) ? ' <span class="tt">Time trouble</span>' : ''}</p>${body}`;
+    <p class="muted small num ins-meta"><span>${meta.join(' · ')}${isTimeTrouble(m) ? ' <span class="tt">Time trouble</span>' : ''}</span>${
+      done ? `<a class="wrong-label" href="${escapeHtml(reportUrl(k, pre))}" target="_blank" rel="noopener noreferrer" title="Report this label on GitHub (opens a pre-filled issue with the position only)">Wrong label?</a>` : ''
+    }</p>${body}`;
+}
+
+/** Pre-filled GitHub issue for the label of game move k: the position and engine view only, no names. */
+function reportUrl(k: number, pre: PositionEval): string {
+  const p = plies[k];
+  const m = moves[k]!;
+  const post = evals[k + 1];
+  const best = pre.best ? sanLine(p.fenBefore, [pre.best], 1)[0]?.san : undefined;
+  return wrongLabelUrl({
+    fen: p.fenBefore,
+    move: moveLabel(k),
+    uci: p.uci,
+    label: CLASS_LABEL[m.classification],
+    version: chrome.runtime.getManifest().version,
+    depth: reviewLabel,
+    engine: [`${formatEval(pre)} → ${post ? formatEval(post) : '?'}`, best ? `best ${best}` : ''].filter(Boolean).join(', '),
+    rating: game[p.color].rating,
+  });
 }
 
 function renderVariationInsight(el: HTMLElement, n: VarNode) {
@@ -1154,7 +1176,7 @@ function classifyExplored() {
         pre,
         post,
         prev: before ? evalAt(before) : undefined,
-        isBook: false,
+        isBook: isBookPosition(n.fen),
         rating: game[n.color].rating,
         lastMove: last ? { to: last.to, captured: last.captured } : undefined,
       }),

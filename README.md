@@ -38,7 +38,8 @@ The game-end card (shown here on a plain background; on Chess.com it sits in the
 - **Game-end card** in the top-right corner of Chess.com with the result and a *Review game* button. Rendered in a Shadow DOM so Chess.com's styles can't break it. Hides itself after 20 seconds.
 - **Toolbar popup**: *Review this game* on a finished game page, otherwise *Review last game*. During a game it only says *Finish your game first*.
 - **Fast on any PC.** Stockfish 19 (WebAssembly, Lite NNUE) runs in several Web Workers in parallel. The eval graph, accuracy and mistakes appear within a few seconds, then the analysis refines in the background.
-- **Move classifications** using chess.com's published expected-points cutoffs on a rating-aware win-chance curve: Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder. Icons appear in the move list and on the board.
+- **Move classifications** using chess.com's published expected-points cutoffs on a rating-aware win-chance curve: Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder. Icons appear in the move list and on the board. Brilliant, Great and Miss are conservative: when in doubt, a move is just Best. Book moves come from the [Lichess opening database](https://github.com/lichess-org/chess-openings) (about 3,900 named lines).
+- **Wrong label?** Under the current move, a small link opens a pre-filled GitHub issue with the position, the move, Blundr's label and the version (no player names). Nothing is sent unless you submit the issue yourself.
 - **Key moments**: the three biggest swings of the game in plain words, for example *"Move 23 Nxe5: Blunder, hangs the knight. Best was Nf5"*. Click one to jump there.
 - **Accuracy and game rating** per player (Lichess accuracy formula, rating-aware), and a count of each classification.
 - **Best move arrow and best line** for every move that wasn't the best.
@@ -68,19 +69,32 @@ All thresholds live in [`src/shared/classify-config.ts`](src/shared/classify-con
 | Inaccuracy | 0.05 to 0.10 |
 | Mistake | 0.10 to 0.20 |
 | Blunder | More than 0.20 |
-| Miss | Replaces Mistake/Blunder when the opponent's previous move handed you ≥ 0.10 expected points and your move gives back at least half of it. |
-| Great | The best move, when it matters, in one of two cases. (1) The only good move: the 2nd-best is ≥ 0.10 worse. (2) A turning point: the best move holds a position the 2nd-best would lose, or keeps one winning, with a gap of ≥ 0.06. Never for checkmating moves, plain recaptures, taking a piece that was simply hanging, the obvious reply to a check (a king move or taking the checker), already lost positions, or when the 2nd-best move still wins easily (about +6). |
+| Miss | Replaces Mistake/Blunder when the opponent's previous move handed you ≥ 0.10 expected points and your move gives back at least half of it. Not when you were already completely winning before the gift (about +6), not when your move ends more than 0.10 below where you stood before the gift (that is a mistake of its own), and not when it is the same chance (same best move) you already skipped on your previous turn. |
+| Great | The best move, when it matters, in one of two cases. (1) The only good move: the 2nd-best is ≥ 0.10 worse. (2) A turning point: the best move holds a position the 2nd-best would lose, or keeps one winning, with a gap of ≥ 0.06. Never for checkmating moves, plain recaptures, taking a piece that was simply hanging, answering a check, already lost positions, or when the 2nd-best move still wins easily (about +6). |
 | Brilliant | A sound sacrifice, scored like the [LiChess Tools](https://github.com/Siderite/lichessTools) detector. See *Brilliant in detail* below. |
-| Book | Early moves that follow a small built-in opening book |
+| Book | A move that reaches a position on a named line of the [Lichess opening database](https://github.com/lichess-org/chess-openings) (CC0, about 8,000 positions), also by transposition. Book moves are never Brilliant, Great or Miss. |
 
 ### Brilliant in detail
 
-Code: [`src/shared/brilliant.ts`](src/shared/brilliant.ts). Every move gets a 0-to-1 value for each *principle* (win% is the mover's winning chances, 0 to 100):
+Code: [`src/shared/brilliant.ts`](src/shared/brilliant.ts). The principle is *conservative by default*: Brilliant only when every signal agrees. A fake Brilliant is worse than a missing one.
+
+**Hard rules first.** These are never Brilliant, whatever the score:
+
+- a move into an opening-book position;
+- answering a check;
+- a recapture on the square where the opponent just captured;
+- in the first 10 moves, anything but a lasting piece sacrifice (a knight or more, not won back within 4 moves);
+- a move the engine doesn't choose: it must be the engine's top move, or no worse than its best line on the deeper search after the move, or (below 1200) the engine's 2nd line;
+- a sacrifice the engine line wins back within 4 moves without mating and without netting at least a piece more: a tactic, not a sacrifice (Best or Great). A deflection that wins the queen still counts;
+- an offer the opponent can't take because the move threatens more than it gives (a discovered attack on the queen, say), when the engine's reply indeed doesn't take;
+- a sacrifice that wasn't needed: another move is within 3 win% and nothing mates (a rook given away in a dead draw).
+
+Then every move gets a 0-to-1 value for each *principle* (win% is the mover's winning chances, 0 to 100):
 
 | Principle | Full marks | Zero |
 | --- | --- | --- |
 | Best move | loses ≤ 1 win% vs the engine's best line (≤ 3 below 1200 rating) | ≥ 4 (≥ 12 below 1200) |
-| Sacrifice | ≥ 2 pawns of material newly put en prise (≥ 1 below 1200) | ≤ 1 (0 below 1200) |
+| Sacrifice | ≥ 2 pawns of material newly put en prise. A single pawn counts as 0.5, and only when the engine line doesn't win it back within 4 moves | ≤ 1 |
 | Sound after | win% after the move ≥ 48 | ≤ 44 |
 | Not already winning | win% *without* this move ≤ 85: the 2nd-best line, or the position before if lower (plain Lichess curve) | ≥ 95 |
 | Independence | not answering a check, not saving a threatened piece, not taking an undefended piece, not an even trade | any of those |
@@ -129,6 +143,40 @@ SCALE=puzzles npx vitest run tests/scale.test.ts --silent=false
 SCALE=games npx vitest run tests/scale.test.ts --silent=false
 ```
 
+### Red-flag audit (1.8)
+
+300 rated Lichess games (CC0) from November 2026, both players rated 500–1200 like most Blundr users, 42–43 per 100-point band, streamed and cut off early. The engine runs once per game at Normal with every position searched; then the 1.7.0 rules and the 1.8 rules classify the same evals, and every Brilliant, Great and Miss is checked against *red flags*: patterns that should never carry the label. Each flagged category was fixed with a general rule (above), then the audit was run again.
+
+| Red flag | 1.7.0 | 1.8 |
+| --- | ---: | ---: |
+| **Brilliant** (per game) | 36 (0.12) | 2 (0.007) |
+| Opening book position | 3 | 0 |
+| Moves 1–10 without a lasting piece sacrifice | 11 | 0 |
+| Pawn-only sacrifice | 21 | 0 |
+| Material back within 4 moves, no mate, less than a piece more | 14 | 0 |
+| Offer declined: the move threatens more than it gives | 7 | 0 |
+| Not needed: another move about as good, no mate | 12 | 0 |
+| Not one of the engine's top 2 moves | 14 | 0 |
+| Any red flag | 34 | **0** |
+| **Great** (per game) | 298 (0.99) | 273 (0.91) |
+| Answers a check | 27 | **0** |
+| **Miss** (per game) | 988 (3.29) | 625 (2.08) |
+| 4+ Misses in a row by one player | 35 | **0** |
+
+One label can carry several flags. "Already winning" (+6 or more without the move) was checked too and never fired with either rule set. The two Brilliants left are a rook sacrifice into perpetual check (the only move that doesn't lose) and a rook given up to promote. Brilliant is now rare at these ratings (1 per 150 games, against chess.com's roughly 1 per 5–10); that is the conservative choice, and the *Wrong label?* link is there to report the ones it misses.
+
+To reproduce (results in `.scale-data/audit/`, git-ignored):
+
+```bash
+SCALE_DIR=.scale-data/audit SCALE_GAMES=300 SCALE_RATING=500-1200 node scripts/scale-fetch.mjs games
+mkdir -p .scale-data/audit/baseline && git archive f662118 src/shared | tar -x -C .scale-data/audit/baseline   # optional: the 1.7.0 rules, to compare
+AUDIT=1 AUDIT_BASELINE=.scale-data/audit/baseline/src/shared npx vitest run tests/audit.test.ts --silent=false
+```
+
+The engine pass takes about an hour on 8 cores and is cached; after that a re-classification takes a few minutes.
+
+### Accuracy and game rating
+
 **Accuracy** is the Lichess formula: a volatility-weighted mean and a harmonic mean of per-move accuracies. Each move's accuracy uses the mover's rating-aware expected points.
 
 **Game rating** is a rough performance rating for one game. Accuracy maps to a rating along a fixed curve of typical accuracy per level (70% ≈ 950, 80% ≈ 1500, 90% ≈ 2300). The result is then pulled toward the player's real rating, more so in short games.
@@ -168,7 +216,7 @@ Code: [`src/engine/analyzer.ts`](src/engine/analyzer.ts), [`src/engine/pool.ts`]
 
 - **Parallel workers.** One single-threaded Stockfish per worker, each analyzing a different position. Workers = CPU cores − 1 (min 1, max 8), capped at 2–3 on devices with ≤4 GB of memory. Each engine uses a 16 MB hash. The page itself never runs the engine, so it stays responsive.
 - **Fixed node budgets** instead of depth, so timing is predictable and the result is the same on every machine. Every search starts from a cleared hash, so the result is also the same for any number of workers.
-- **Book moves are skipped.** Leading moves found in the built-in opening book are marked Book without being searched.
+- **Book moves are skipped.** Leading moves found in the opening book are marked Book without being searched. A later move into a book position (a transposition) is searched but still marked Book.
 - **Passes:**
   1. *Quick*: every position, 2 lines, 30k nodes. Eval graph, accuracy, mistakes and Key moments show up after this.
   2. *Full*: 200k nodes, 1 line. Positions where the move played could be Great or Brilliant (best move with a clear gap to the 2nd-best, or a material sacrifice) get 2 lines and 350k nodes instead.
@@ -218,6 +266,7 @@ npm run bench      # optional: time the analysis with 1, 2, 4 and max workers
 LIVE_USER=<public username> npm run test:live   # optional: real import of the last month, nothing is saved
 npm run zip        # builds and zips dist/ into release/blundr-<version>.zip (needs the `zip` CLI)
 npm run icons      # re-renders public/icons/*.png from assets/logo.svg
+npm run openings   # rebuilds src/shared/openings-data.ts from the Lichess chess-openings dataset
 npm run sounds -- <impact-sounds dir> <interface-sounds dir>   # rebuilds public/sounds/*.ogg from Kenney's packs (needs ffmpeg)
 ```
 
@@ -265,6 +314,7 @@ The extension pages also set `'wasm-unsafe-eval'` in their CSP, which Chrome req
   - *Modern*: mpchess by [Maxime Chupin](https://github.com/chupinmaxime) (GPLv3+)
 - Board sounds: recordings from [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [Interface Sounds](https://kenney.nl/assets/interface-sounds) by [Kenney](https://kenney.nl) (CC0), trimmed, layered and set to a quiet level by [`scripts/sounds.mjs`](scripts/sounds.mjs). Move, capture and castle use the light wood impacts; check and promotion add a soft glass tone; game end is `confirmation_001`.
 - [Inter](https://rsms.me/inter/) by Rasmus Andersson (SIL Open Font License)
+- Opening book: [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0), compiled by [`scripts/openings.mjs`](scripts/openings.mjs) into position hashes
 - Win% and accuracy formulas from [Lichess](https://lichess.org/page/accuracy); classification cutoffs from chess.com's published expected-points model
 - Classification ideas from [WintrChess](https://github.com/wintrcat/wintrchess) by wintrcat (GPL-3.0): no Great for taking a hanging piece, no Great or Brilliant when the 2nd-best move still wins easily, and no promotions as sacrifices
 - The Brilliant detector follows [LiChess Tools](https://github.com/Siderite/lichessTools) by Siderite (TotalNoob69, MIT): its principles, brilliancy types, weights and score mapping ([BrilliantMoveAnalyzer](https://github.com/Siderite/lichessTools/blob/stable/scripts/lichessTools-chessMetrics-BrilliantMoveAnalyzer.js)), adapted here with required principles per type and a sacrifice that must be newly created

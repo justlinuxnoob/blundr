@@ -81,7 +81,7 @@ export function sacrificeInfo(fenBefore: string, uci: string): SacrificeInfo {
  * The position with `color` to move swapped for the opponent (a "pass"), for
  * asking what the opponent could already take. No en passant after a pass.
  */
-function passed(fen: string, color: Color): Chess {
+export function passed(fen: string, color: Color): Chess {
   const parts = fen.split(' ');
   parts[1] = color === 'white' ? 'b' : 'w';
   parts[3] = '-';
@@ -168,6 +168,12 @@ export interface ClassifyInput {
   rating?: number;
   /** The opponent's previous move, used to spot plain recaptures. */
   lastMove?: { to: string; captured: boolean };
+  /**
+   * The mover's own previous turn: the engine's best move then and the move
+   * played. When the same best move was skipped then, missing it again is not
+   * a new Miss.
+   */
+  lastTurn?: { best?: string; played: string };
   /** Early result before the 2nd-best line is known: never Brilliant or Great yet. */
   provisional?: boolean;
   /** Precomputed facts about the move (computed here when missing). */
@@ -264,7 +270,7 @@ export function classifyMove(input: ClassifyInput): ClassifyResult {
   const secondPlain = pre.second ? expectedPoints(pre.second, mover) : undefined;
 
   // Brilliant: a sound sacrifice, scored by type (see brilliant.ts).
-  if (!input.provisional && legal > 1 && facts.sacrifice > 0) {
+  if (!input.provisional && legal > 1 && facts.sacrifice >= 1) {
     scored = brilliance(input, facts);
     if (scored.score >= CLASSIFY.brilliant.minScore) return result('brilliant');
   }
@@ -278,10 +284,16 @@ export function classifyMove(input: ClassifyInput): ClassifyResult {
   if (loss <= CLASSIFY.inaccuracyMax) return result('inaccuracy');
 
   // Miss: the opponent just handed over a real chance and this move gives most of it back.
+  // Not when the mover was already completely winning before the gift, nor when the move
+  // goes clearly below where the mover stood before it (then it's a mistake of its own).
   if (input.prev) {
     const M = CLASSIFY.miss;
-    const gift = round6(winBefore - expectedPoints(input.prev, mover, rating));
-    if (gift >= M.minGift && loss >= M.minGiveBack * gift) return result('miss');
+    const start = expectedPoints(input.prev, mover, rating);
+    const gift = round6(winBefore - start);
+    const decided = expectedPoints(input.prev, mover) >= M.completelyWinning;
+    const beyond = round6(start - winAfter) > M.maxBelowStart;
+    const again = !!input.lastTurn?.best && input.lastTurn.best === pre.best && input.lastTurn.played !== input.lastTurn.best;
+    if (gift >= M.minGift && loss >= M.minGiveBack * gift && !decided && !beyond && !again) return result('miss');
   }
   if (loss <= CLASSIFY.mistakeMax) return result('mistake');
   return result('blunder');
@@ -291,7 +303,7 @@ export function classifyMove(input: ClassifyInput): ClassifyResult {
  * Great: the best move when it really matters. Either the only good move (the
  * 2nd-best is ≥ 0.10 worse), or a turning point: the best move holds a losing
  * position or keeps a winning one where the 2nd-best wouldn't (≥ 0.06 worse).
- * Never for checkmate, recaptures, free pieces or the obvious reply to a check.
+ * Never for checkmate, recaptures, free pieces or answering a check.
  */
 function isGreat(input: ClassifyInput, facts: MoveFacts, winBefore: number, second: number, secondPlain: number, loss: number): boolean {
   const G = CLASSIFY.great;
@@ -299,7 +311,7 @@ function isGreat(input: ClassifyInput, facts: MoveFacts, winBefore: number, seco
   if (G.excludeCheckmates && facts.givesMate) return false;
   if (G.excludeRecaptures && input.lastMove?.captured && input.lastMove.to === input.uci.slice(2, 4)) return false;
   if (G.excludeFreeCaptures && facts.freeCapture) return false;
-  if (facts.inCheck && (facts.obviousCheckReply || facts.legalMoves < G.minLegalInCheck)) return false;
+  if (G.excludeCheckReplies && facts.inCheck) return false;
   if (winBefore < G.minWinBefore || secondPlain >= G.completelyWinning) return false;
   const gap = winBefore - second;
   if (gap >= G.secondBestGap) return true;

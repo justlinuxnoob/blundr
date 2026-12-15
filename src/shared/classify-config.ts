@@ -33,6 +33,16 @@ export const CLASSIFY = {
     minGift: 0.1,
     /** ...and this move gives back at least this share of it. */
     minGiveBack: 0.5,
+    /** No Miss when the mover was already completely winning before the gift (plain curve, about +6). */
+    completelyWinning: 0.9,
+    /**
+     * A Miss gives the gift back; it doesn't go further. A move that ends more
+     * than this below where the mover stood before the gift is a Mistake or
+     * Blunder in its own right (both sides leaving pieces hanging move after
+     * move would otherwise be Miss after Miss). And the same chance (same best
+     * move) skipped on two turns in a row is one Miss, not two.
+     */
+    maxBelowStart: 0.1,
   },
 
   great: {
@@ -56,11 +66,8 @@ export const CLASSIFY = {
     excludeRecaptures: true,
     /** Taking a piece that was simply hanging is just Best. */
     excludeFreeCaptures: true,
-    /**
-     * Answering a check: a king move or taking the checking piece is the obvious
-     * reply, so only a block can be Great, and only with at least this many legal moves.
-     */
-    minLegalInCheck: 3,
+    /** Answering a check is never Great (nor Brilliant): the check decides what can be played. */
+    excludeCheckReplies: true,
   },
 
   /**
@@ -78,13 +85,46 @@ export const CLASSIFY = {
   brilliant: {
     minScore: 70,
     requiredMin: 0.5,
+    /**
+     * Hard rules come first (conservative: when in doubt, Best). Never Brilliant:
+     * answering a check, a recapture, a move into a book position. And in the
+     * first `opening.untilMove` moves only a lasting piece sacrifice (knight or more).
+     */
+    opening: { untilMove: 10, minTarget: 3 },
+    /**
+     * A sacrifice the engine line wins back within the mover's next `moves`
+     * moves, without mating and without netting at least `minNet` pawns (a
+     * piece) more than before, was a tactic, not a sacrifice: Best or Great at
+     * most. A deflection that wins the queen still counts.
+     */
+    regain: { moves: 4, minNet: 3 },
+    /**
+     * When the sacrifice is the engine's choice, it must be at least this many
+     * win% better than the best other move, unless it forces mate: a rook
+     * given away in a dead draw where every move draws wasn't needed.
+     */
+    minGapToSecond: 3,
+    /**
+     * Below `lowRatedBelow` a sacrifice may cost a little (bestMove.lowRated),
+     * but the engine must still rank it first or second (or find it no worse
+     * than its best line on the deeper search after the move): a move outside
+     * its top two lines is never Brilliant.
+     */
+    topLines: 2,
+    /**
+     * Pawns only (the opponent's best capture takes a pawn): two or more pawns
+     * count in full; a single pawn counts as `singlePawn` (just enough for a
+     * type's requirement, rarely enough for the score) and only when the engine
+     * line doesn't win it back within `regain.moves` moves.
+     */
+    pawnSacrifice: { singlePawn: 0.5 },
     /** Ratings below this get the `lowRated` thresholds (chess.com is more generous with newer players). */
     lowRatedBelow: 1200,
     /** Win% lost vs the engine's best line: full marks up to `fullLoss`, none from `zeroLoss`. */
     bestMove: { fullLoss: 1, zeroLoss: 4, lowRated: { fullLoss: 3, zeroLoss: 12 } },
     /**
      * Win% without this move (the 2nd-best line, or the position before if
-     * lower): full marks up to `full`, none from `zero`.
+     * lower): full marks up to `full`, none from `zero` (plain curve; 90 ≈ +6).
      */
     notAlreadyWinning: { full: 85, zero: 95 },
     /** Win% after the move: none up to `zero`, full marks from `full`. */
@@ -95,8 +135,9 @@ export const CLASSIFY = {
      * Material that was already hanging before the move doesn't count, nor
      * material won straight back with the mover's next move in the engine line
      * when the opponent had to take (a check, or a single piece that can take).
+     * Same for every rating (1.7 counted a single pawn below 1200).
      */
-    sacrifice: { zero: 1, full: 2, lowRated: { zero: 0, full: 1 } },
+    sacrifice: { zero: 1, full: 2 },
     /**
      * Forced mate for the mover after the move: full marks within `full` moves,
      * none from `zero`. None at all when the 2nd-best move also forces mate.

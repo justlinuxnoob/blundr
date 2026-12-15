@@ -189,8 +189,9 @@ export class GameAnalysis {
     }
     if (i > 0) this.classify(i - 1);
     if (i < this.plies.length) this.classify(i);
-    // The move after next looks back at this position to spot a Miss.
+    // The next two moves look back at this position to spot a Miss.
     if (i + 1 < this.plies.length) this.classify(i + 1);
+    if (i + 2 < this.plies.length) this.classify(i + 2);
     this.onChange();
   }
 
@@ -233,7 +234,7 @@ export class GameAnalysis {
     if (G.excludeFreeCaptures && facts.freeCapture) return false;
     const prev = this.plies[k - 1];
     if (G.excludeRecaptures && prev?.captured && prev.to === p.uci.slice(2, 4)) return false;
-    if (facts.inCheck && (facts.obviousCheckReply || facts.legalMoves < G.minLegalInCheck)) return false;
+    if (G.excludeCheckReplies && facts.inCheck) return false;
     // Gap to the 2nd-best move, from the quick 2-line pass.
     const q = this.quickEvals[k];
     if (q?.second) {
@@ -260,9 +261,10 @@ export class GameAnalysis {
       pre,
       post,
       prev: k > this.bookPlies ? this.evals[k - 1] : undefined,
-      isBook: false,
+      isBook: p.book,
       rating: this.ratings[p.color],
       lastMove: prev ? { to: prev.to, captured: prev.captured } : undefined,
+      lastTurn: k >= 2 && k - 2 >= this.bookPlies ? { best: this.evals[k - 2]?.best, played: this.plies[k - 2].uci } : undefined,
       provisional,
       facts: this.factsFor(k),
     });

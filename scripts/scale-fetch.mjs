@@ -7,6 +7,11 @@
  *
  *   node scripts/scale-fetch.mjs puzzles   # ~2,000 sacrifice + ~2,000 plain-tactic puzzles
  *   node scripts/scale-fetch.mjs games     # 100 rated games, both players 800-2000
+ *
+ * SCALE_GAMES sets the number of games and SCALE_RATING the rating range of
+ * both players, e.g. the red-flag audit (tests/audit.test.ts):
+ *
+ *   SCALE_DIR=.scale-data/audit SCALE_GAMES=300 SCALE_RATING=500-1200 node scripts/scale-fetch.mjs games
  */
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -20,6 +25,7 @@ const GAMES_MONTH = process.env.SCALE_MONTH ?? '2026-11';
 const GAMES_URL = `https://database.lichess.org/standard/lichess_db_standard_rated_${GAMES_MONTH}.pgn.zst`;
 const PER_SET = Number(process.env.SCALE_PUZZLES ?? 2000);
 const GAMES = Number(process.env.SCALE_GAMES ?? 100);
+const [MIN_RATING, MAX_RATING] = (process.env.SCALE_RATING ?? '800-2000').split('-').map(Number);
 
 /** Lines of a remote .zst file, decoded as they arrive. `stop()` ends the download. */
 function streamLines(url) {
@@ -67,8 +73,10 @@ async function puzzles() {
 const header = (pgn, key) => pgn.match(new RegExp(`\\[${key} "([^"]*)"\\]`))?.[1];
 
 async function games() {
-  // Spread evenly over six 200-point bands of the average rating.
-  const bands = [800, 1000, 1200, 1400, 1600, 1800];
+  // Spread evenly over bands of the average rating (six bands across the range).
+  const step = Math.max(50, Math.round((MAX_RATING - MIN_RATING) / 6 / 50) * 50);
+  const bands = [];
+  for (let b = MIN_RATING; b < MAX_RATING; b += step) bands.push(b);
   const per = Math.ceil(GAMES / bands.length);
   const picked = new Map(bands.map((b) => [b, []]));
   const total = () => [...picked.values()].reduce((s, a) => s + a.length, 0);
@@ -82,7 +90,7 @@ async function games() {
     if (header(pgn, 'Termination') !== 'Normal') return;
     const w = Number(header(pgn, 'WhiteElo'));
     const b = Number(header(pgn, 'BlackElo'));
-    if (!(w >= 800 && w < 2000 && b >= 800 && b < 2000)) return;
+    if (!(w >= MIN_RATING && w < MAX_RATING && b >= MIN_RATING && b < MAX_RATING)) return;
     const plies = (pgn.match(/\d+\.\s/g) ?? []).length;
     if (plies < 20) return;
     const band = bands.findLast((x) => (w + b) / 2 >= x);

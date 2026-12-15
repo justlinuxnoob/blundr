@@ -202,10 +202,10 @@ export const PUZZLE_CASES: RegressionCase[] = [
     post: {"win":93.11,"pv":["h8g7","e6e7","d7e7","e1e7","g7f6","e7h7","b7h1","h7a7"],"depth":22,"cp":707,"best":"h8g7"},
   },
   {
-    name: "puzzle 009XT: Bxh2+ (capture): the only winning move (2nd-best ...hxg6 is equal), the bishop offer stands",
+    name: "puzzle 009XT: Bxh2+ (capture): the only winning move, but the bishop is won straight back with ...hxg6 (Great since 1.8, not Brilliant)",
     fen: "rn1qk2r/pp3ppp/3bp1N1/3p4/3Pn3/3BB3/PPP2PPP/RN1Q1RK1 b kq - 0 10",
     uci: "d6h2",
-    brilliant: true,
+    brilliant: false,
     lastMove: {"to":"g6","captured":true},
     pre: {"win":7.31,"pv":["d6h2","g1h1","h7g6","d1g4","h8h4","e3g5","d8g5","g4g5"],"depth":17,"cp":-690,"best":"d6h2","second":{"move":"h7g6","win":52.39,"cp":26}},
     post: {"win":7.98,"pv":["g1h1","h7g6","d1g4","h8h4","e3g5","d8g5","g4g5","e4g5"],"depth":17,"cp":-664,"best":"g1h1"},
