@@ -1,7 +1,7 @@
 import '@fontsource-variable/inter';
 import './styles/base.css';
 import './page.css';
-import { listGames } from '../shared/db';
+import { listMyGames } from '../shared/db';
 import { escapeHtml } from '../shared/format';
 import { logoMark } from '../shared/icons';
 import { getImportState, watchGameInProgress } from '../shared/storage';
@@ -49,7 +49,7 @@ watchGameInProgress((playing) => {
 });
 
 async function boot() {
-  games = await listGames();
+  games = await listMyGames();
   void render();
 }
 

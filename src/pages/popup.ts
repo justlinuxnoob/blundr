@@ -3,8 +3,9 @@ import './styles/base.css';
 import './popup.css';
 import { ICON, logoMark } from '../shared/icons';
 import { escapeHtml, formatDate, formatTimeControl, opponentOf, outcomeFor, resultHeadline } from '../shared/format';
+import { popupMode } from '../shared/fair-play';
 import { getLastGame, isAnyGameInProgress } from '../shared/storage';
-import type { GameRecord, Message, PageState } from '../shared/types';
+import type { GameRecord, Message, PageGame, PageState } from '../shared/types';
 
 const app = document.getElementById('app')!;
 
@@ -30,13 +31,13 @@ function shell(inner: string, links = true) {
   </div>`;
 }
 
-function gameCard(label: string, game: GameRecord, cta: string) {
+function gameCard(label: string, game: GameRecord, cta: string, note = '') {
   const outcome = outcomeFor(game.result, game.userColor);
   const tc = formatTimeControl(game.timeControl);
   const meta = [game.userColor ? `vs ${opponentOf(game)}` : `${game.white.name} vs ${game.black.name}`, tc, formatDate(game.endedAt)]
     .filter(Boolean)
     .join(' · ');
-  shell(`<div class="panel">
+  shell(`${note}<div class="panel">
     <div class="label">${label}</div>
     <div class="title"><span class="dot ${outcome}"></span>${escapeHtml(resultHeadline(game))}</div>
     <div class="meta">${escapeHtml(meta)}</div>
@@ -58,11 +59,36 @@ function waiting() {
   );
 }
 
+/** Asks the public archive for the game; it only lists finished games. */
+async function fromArchive(gameId: string, players: string[], account?: string): Promise<GameRecord | null> {
+  try {
+    return ((await chrome.runtime.sendMessage({ type: 'resolve-game', gameId, players, account } satisfies Message)) as GameRecord | null) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const NOT_OVER = `<div class="note">This game is still in progress. Blundr can review it once it ends.</div>`;
+
 async function main() {
   const [page, busy, last] = await Promise.all([activeTabState(), isAnyGameInProgress(), getLastGame()]);
+  const game = page.kind === 'finished' ? page.game : null;
+  const where: PageGame = page.kind === 'none' ? {} : page;
+  let mode = popupMode(page.kind, { busy, hasGame: !!game, gameId: where.gameId });
 
-  if (page.kind === 'playing' || page.kind === 'unknown' || busy) return waiting();
-  if (page.kind === 'finished' && page.game) return gameCard('This game', page.game, 'Review this game');
+  if (mode === 'locked') return waiting();
+  if (mode === 'review' && game) return gameCard('This game', game, 'Review this game');
+  if (mode === 'check-archive') {
+    shell(`<div class="panel wait"><div class="ic">${ICON.clock}</div><h2>Checking this game…</h2></div>`);
+    const found = await fromArchive(where.gameId!, where.players ?? [], where.account);
+    if (found) return gameCard('This game', found, 'Review this game');
+    mode = page.kind === 'finished' ? 'idle' : 'not-over';
+  }
+  if (mode === 'not-over') {
+    if (last) return gameCard('Last game', last, 'Review last game', NOT_OVER);
+    return shell(`<div class="panel wait"><div class="ic">${ICON.clock}</div><h2>Not over yet</h2>
+      <p>This game is still in progress. Blundr can review it once it ends.</p></div>`);
+  }
   if (last) return gameCard('Last game', last, 'Review last game');
 
   shell(`<div class="panel wait">

@@ -1,16 +1,27 @@
 import { GameWatcher, hasGameOverDialog, type Detected } from './detect';
-import { isAbortedText, scrapeGame } from './scrape';
+import { detectAccount, isAbortedText, scrapeGame } from './scrape';
 import { hideToast, showToast, updateToast } from './toast';
-import { getSettings } from '../shared/storage';
+import { gameIdFromUrl } from '../shared/chesscom';
+import { getSettings, knownUsername } from '../shared/storage';
 import type { GameRecord, Message, PageState } from '../shared/types';
 
 /*
  * Blundr content script. It never evaluates positions. It only watches
  * whether a game is in progress or over, and after the result is final it
- * offers a review that opens in a separate extension tab.
+ * offers a review that opens in a separate extension tab. Only the user's own
+ * game in progress sets the fair-play lock; watching someone else's doesn't.
  */
 
-const watcher = new GameWatcher();
+let watcher = new GameWatcher();
+/** The username from the import, for pages that don't show who is logged in. */
+let knownUser: string | undefined;
+void knownUsername().then((u) => {
+  knownUser = u;
+  tick();
+});
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.importState) void knownUsername().then((u) => (knownUser = u));
+});
 let state: Detected = 'none';
 let sawLive = false;
 let modalWasOpen = false;
@@ -37,7 +48,7 @@ function report(playing: boolean) {
 
 async function onGameEnded() {
   if (isAbortedText()) return;
-  const game = scrapeGame();
+  const game = scrapeGame(knownUser);
   if (!game || shownFor.has(game.id)) return;
   shownFor.add(game.id);
   send({ type: 'game-finished', game });
@@ -49,14 +60,16 @@ async function onGameEnded() {
 
 function tick() {
   const prev = state;
-  state = watcher.detect();
+  state = watcher.detect(knownUser);
   report(state === 'playing');
 
   if (state === 'playing') {
     sawLive = true;
     hideToast();
   }
-  const modalOpen = state === 'finished' && hasGameOverDialog();
+  // Only the user's own games are captured and offered right away; someone
+  // else's game is reviewed on request from the toolbar menu.
+  const modalOpen = state === 'finished' && hasGameOverDialog() && watcher.owner !== 'other';
   const justEnded = state === 'finished' && prev !== 'finished' && sawLive;
   const modalAppeared = modalOpen && !modalWasOpen;
   modalWasOpen = modalOpen;
@@ -92,9 +105,15 @@ chrome.storage.onChanged.addListener((changes) => {
 chrome.runtime.onMessage.addListener((msg: Message, _sender, reply) => {
   if (msg.type !== 'get-page-state') return;
   tick();
+  const where = {
+    gameId: gameIdFromUrl(location.href) ?? undefined,
+    players: watcher.players,
+    account: detectAccount(watcher.players, knownUser),
+  };
   let res: PageState;
-  if (state === 'finished') res = { kind: 'finished', game: isAbortedText() ? null : scrapeGame() };
-  else res = { kind: state };
+  if (state === 'finished') res = { kind: 'finished', game: isAbortedText() ? null : scrapeGame(knownUser), ...where };
+  else if (state === 'none') res = { kind: 'none' };
+  else res = { kind: state, ...where };
   reply(res);
 });
 
@@ -104,6 +123,9 @@ setInterval(() => {
   if (location.pathname !== lastPath) {
     lastPath = location.pathname;
     modalWasOpen = false;
+    watcher = new GameWatcher(); // a different game: forget the old one's move count
+    lastReported = undefined; // report this page's state right away
+    tick();
     if (shownFor.size > 50) shownFor = new Set();
   }
 }, 1000);

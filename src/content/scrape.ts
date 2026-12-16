@@ -102,36 +102,59 @@ export function scrapePlayers(): { top?: PlayerInfo; bottom?: PlayerInfo } {
 
 const NAME_RE = /^[A-Za-z0-9_-]{3,25}$/;
 
+/** Parts of the page that show players (the game's own panels), never the logged-in user. */
+const GAME_AREA =
+  '[class*="board-layout"], [class*="player"], [class*="tagline"], [class*="game"], [class*="analysis"], [class*="review"], [class*="move-list"], [class*="chat"], [class*="leaderboard"], [class*="friends"], wc-chess-board';
+/** The site's own navigation, where a logged-in user's profile link lives. */
+const SITE_NAV = '#sb, nav, header, [class*="nav-"], [class*="sidebar"]';
+
+function uniqueName(names: string[]): string | undefined {
+  const set = [...new Set(names.filter((n) => NAME_RE.test(n)).map((n) => n.toLowerCase()))];
+  return set.length === 1 ? names.find((n) => n.toLowerCase() === set[0]) : undefined;
+}
+
 /**
- * The Chess.com username of whoever is logged in, if the page shows it.
- * Only names that match one of this game's players are accepted, so a wrong
- * guess can never label the opponent as "you". Guests get undefined.
+ * The Chess.com username of whoever is logged in, from the site navigation's
+ * profile link or the page's own context data. Undefined for guests and
+ * whenever the page is ambiguous (two different names). Links inside the
+ * game's panels (player cards, the game list, chat) never count, so a
+ * player's profile link can't be mistaken for the user's.
  */
-export function detectAccount(players: string[]): string | undefined {
-  const wanted = new Map(players.filter(Boolean).map((p) => [p.toLowerCase(), p]));
-  const pick = (names: string[]) => {
-    const hits = [...new Set(names.map((n) => n.toLowerCase()).filter((n) => wanted.has(n)))];
-    return hits.length === 1 ? wanted.get(hits[0]) : undefined;
-  };
+export function loggedInUser(): string | undefined {
+  const nav = [...document.querySelectorAll<HTMLAnchorElement>('a[href*="/member/"]')]
+    .filter((a) => {
+      const nav = a.closest(SITE_NAV);
+      const area = a.closest(GAME_AREA);
+      // A game panel at or inside the navigation element disqualifies the link;
+      // a page-wide wrapper above it (say <main class="game-page">) doesn't.
+      return !!nav && !(area && (area === nav || nav.contains(area)));
+    })
+    .map((a) => a.getAttribute('href')?.match(/\/member\/([A-Za-z0-9_-]+)/)?.[1] ?? '');
+  const fromNav = uniqueName(nav);
+  if (fromNav) return fromNav;
 
-  // 1. Profile link in the site navigation (logged-in users only).
-  const navLinks = document.querySelectorAll<HTMLAnchorElement>(
-    'nav a[href*="/member/"], [class*="sidebar"] a[href*="/member/"], [class*="nav-"] a[href*="/member/"], #sb a[href*="/member/"]',
-  );
-  const fromNav = [...navLinks]
-    .map((a) => a.getAttribute('href')?.match(/\/member\/([A-Za-z0-9_-]+)/)?.[1] ?? '')
-    .filter((n) => NAME_RE.test(n));
-  const nav = pick(fromNav);
-  if (nav) return nav;
-
-  // 2. The page's own context data: "user": { ..., "username": "..." }.
   const fromScripts: string[] = [];
   for (const sc of document.querySelectorAll('script:not([src])')) {
     const text = sc.textContent ?? '';
     if (!text.includes('"username"')) continue;
     for (const m of text.matchAll(/"user"\s*:\s*\{[^{}]*?"username"\s*:\s*"([A-Za-z0-9_-]{3,25})"/g)) fromScripts.push(m[1]);
   }
-  return pick(fromScripts);
+  return uniqueName(fromScripts);
+}
+
+/** The page offers Log In / Sign Up: nobody is logged in. */
+export function isLoggedOut(): boolean {
+  return !!document.querySelector('a[href*="/login_and_go"], a[href$="/login"], a[href*="/login?"]');
+}
+
+/**
+ * The logged-in user, but only when they are one of this game's players, so
+ * someone else's game is never labelled as "you". Guests get undefined.
+ */
+export function detectAccount(players: string[], knownUser?: string): string | undefined {
+  const user = loggedInUser() ?? knownUser;
+  if (!user) return undefined;
+  return players.find((p) => p && p.toLowerCase() === user.toLowerCase());
 }
 
 export function boardFlipped(): boolean {
@@ -177,7 +200,7 @@ export function isAbortedText(): boolean {
 }
 
 /** Builds a GameRecord from what the page shows. Returns null without legal moves. */
-export function scrapeGame(): GameRecord | null {
+export function scrapeGame(knownUser?: string): GameRecord | null {
   const sans = scrapeMoves();
   const chess = new Chess();
   for (const san of sans) {
@@ -193,7 +216,7 @@ export function scrapeGame(): GameRecord | null {
   const { top, bottom } = scrapePlayers();
   const white = (flipped ? top : bottom) ?? { name: 'White' };
   const black = (flipped ? bottom : top) ?? { name: 'Black' };
-  const account = detectAccount([white.name, black.name]);
+  const account = detectAccount([white.name, black.name], knownUser);
   const userColor: Color | undefined = account
     ? account.toLowerCase() === white.name.toLowerCase()
       ? 'white'
@@ -227,6 +250,7 @@ export function scrapeGame(): GameRecord | null {
     black,
     userColor,
     account,
+    owner: account ? 'mine' : 'other',
     result,
     endedAt: Date.now(),
     source: 'dom',

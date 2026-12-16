@@ -120,3 +120,14 @@ body {
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
+
+.note {
+  margin-bottom: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}

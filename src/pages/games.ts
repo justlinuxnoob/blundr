@@ -6,7 +6,8 @@ import { EnginePool } from '../engine/pool';
 import { analyzeRecord } from '../engine/review-builder';
 import { fetchJson } from '../shared/chesscom';
 import { cleanOpeningName } from '../shared/game-meta';
-import { deleteGame, gameIds, getGame, listGames, putGames, saveReview } from '../shared/db';
+import { deleteGame, gameIds, getGame, listMyGames, listOtherGames, putGames, saveReview } from '../shared/db';
+import { isMine, withOwner } from '../shared/owner';
 import { escapeHtml, formatDate, formatTimeControl, outcomeFor } from '../shared/format';
 import { ICON, logoMark } from '../shared/icons';
 import { RANGE_LABEL, importGames, rangeStart, type ImportRange } from '../shared/importer';
@@ -22,8 +23,13 @@ import {
 import type { Color, GameEntry, TimeClass } from '../shared/types';
 import { blockedHtml, confirmDialog, renderTopbar, toast } from './lib/chrome-ui';
 
+/** My games (the user's own) or Other games (reviewed games of other players). */
+const VIEW: 'mine' | 'other' = new URLSearchParams(location.search).get('view') === 'other' ? 'other' : 'mine';
+const TITLE = VIEW === 'other' ? 'Other games' : 'My games';
+document.title = `${TITLE} · Blundr`;
+
 const app = document.getElementById('app')!;
-renderTopbar('games');
+renderTopbar(VIEW === 'other' ? 'other' : 'games');
 app.innerHTML = skeletonHtml();
 
 /** Placeholder rows while the games load. */
@@ -32,7 +38,7 @@ function skeletonHtml(): string {
   const row = (i: number) => `<div class="trow sk-row" aria-hidden="true" style="opacity:${1 - i * 0.1}">
       ${t('56px')}<span class="sk-players">${t('62%')}${t('48%')}</span>${t('44px', 20)}${t('72px', 16)}<span class="sk-players">${t('70%')}${t('36px', 10)}</span><span></span></div>`;
   return `<div class="page wide" aria-busy="true">
-    <div class="page-head"><div><h1>My games</h1><p>${t('140px', 12)}</p></div></div>
+    <div class="page-head"><div><h1>${TITLE}</h1><p>${t('140px', 12)}</p></div></div>
     <div class="filters">${t('220px', 34)}${t('150px', 34)}${t('120px', 34)}</div>
     <div class="card table"><div class="thead"><span>Date</span><span>Players</span><span>Result</span><span>Accuracy</span><span>Opening</span><span></span></div>
     ${Array.from({ length: 8 }, (_, i) => row(i)).join('')}</div></div>`;
@@ -64,8 +70,9 @@ watchGameInProgress((playing) => {
 });
 
 async function boot() {
-  all = await listGames();
+  all = VIEW === 'other' ? await listOtherGames() : await listMyGames();
   renderPage();
+  if (VIEW === 'other') return;
   void autoSync();
   const b = await getBatchState();
   if (b.active && !b.paused) void runBatch();
@@ -81,6 +88,16 @@ function countLine(): string {
 
 async function renderPage() {
   const { username } = await getImportState();
+  if (!all.length && VIEW === 'other') {
+    app.innerHTML = `<div class="page">
+      <div class="page-head"><div><h1>Other games</h1></div></div>
+      <div class="card empty">
+        <div class="mark">${logoMark(56)}</div>
+        <h2>No other games yet</h2>
+        <p>Open a finished game between other players on Chess.com and click <b>Review this game</b> in the Blundr menu. It shows up here, apart from your own games and stats.</p>
+      </div></div>`;
+    return;
+  }
   if (!all.length) {
     app.innerHTML = `<div class="page">
       <div class="page-head"><div><h1>My games</h1></div></div>
@@ -96,19 +113,23 @@ async function renderPage() {
 
   app.innerHTML = `<div class="page wide">
     <div class="page-head">
-      <div><h1>My games</h1><p id="count-line" class="num">${countLine()}</p></div>
-      <div class="head-actions">
+      <div><h1>${TITLE}</h1><p id="count-line" class="num">${countLine()}</p></div>
+      ${
+        VIEW === 'mine'
+          ? `<div class="head-actions">
         <span class="muted small" id="sync-status"></span>
         ${username ? `<button class="btn" id="sync">${ICON.refresh} Sync new games</button>` : ''}
         <button class="btn" id="analyze-all">Analyze all</button>
         <button class="btn primary" id="import">Import games</button>
-      </div>
+      </div>`
+          : ''
+      }
     </div>
     <div id="batch"></div>
     <div class="filters">
-      <label class="search">${ICON.search}<input id="q" placeholder="Search opponent" value="${escapeHtml(filters.q)}"></label>
+      <label class="search">${ICON.search}<input id="q" placeholder="${VIEW === 'mine' ? 'Search opponent' : 'Search player'}" value="${escapeHtml(filters.q)}"></label>
       ${select('time', [['all', 'All time controls'], ['bullet', 'Bullet'], ['blitz', 'Blitz'], ['rapid', 'Rapid'], ['daily', 'Daily']])}
-      ${select('result', [['all', 'All results'], ['win', 'Wins'], ['loss', 'Losses'], ['draw', 'Draws']])}
+      ${VIEW === 'mine' ? select('result', [['all', 'All results'], ['win', 'Wins'], ['loss', 'Losses'], ['draw', 'Draws']]) : ''}
       ${select('status', [['all', 'All games'], ['analyzed', 'Analyzed'], ['not', 'Not analyzed']])}
       <span class="muted small num" id="shown-count"></span>
     </div>
@@ -119,18 +140,18 @@ async function renderPage() {
     </div>
   </div>`;
 
-  document.getElementById('import')!.addEventListener('click', openImport);
+  document.getElementById('import')?.addEventListener('click', openImport);
   document.getElementById('sync')?.addEventListener('click', () => void sync(false));
-  document.getElementById('analyze-all')!.addEventListener('click', () => void startBatch());
+  document.getElementById('analyze-all')?.addEventListener('click', () => void startBatch());
   const q = document.getElementById('q') as HTMLInputElement;
   q.addEventListener('input', () => {
     filters.q = q.value;
     applyFilters();
   });
   for (const key of ['time', 'result', 'status'] as const) {
-    const el = document.getElementById(`f-${key}`) as HTMLSelectElement;
-    el.addEventListener('change', () => {
-      (filters as Record<string, string>)[key] = el.value;
+    const el = document.getElementById(`f-${key}`) as HTMLSelectElement | null;
+    el?.addEventListener('change', () => {
+      (filters as Record<string, string>)[key] = el!.value;
       applyFilters();
     });
   }
@@ -144,7 +165,7 @@ async function renderPage() {
     document.getElementById('sentinel')!,
   );
   applyFilters();
-  void renderBatch();
+  if (VIEW === 'mine') void renderBatch();
 }
 
 function select(key: string, options: [string, string][]) {
@@ -253,7 +274,10 @@ async function onRowClick(e: MouseEvent) {
 /** Adds newly saved games to the list without losing the scroll position. */
 function mergeGames(entries: GameEntry[]) {
   const byId = new Map(all.map((g) => [g.id, g]));
-  for (const e of entries) byId.set(e.id, { ...byId.get(e.id), ...e });
+  for (const e of entries) {
+    const merged = withOwner({ ...byId.get(e.id), ...e });
+    if (isMine(merged) === (VIEW === 'mine')) byId.set(e.id, merged);
+  }
   all = [...byId.values()].sort((a, b) => b.endedAt - a.endedAt);
 }
 

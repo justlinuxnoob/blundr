@@ -1,5 +1,7 @@
 import { entryFromRecord } from './game-meta';
+import { isMine, migrateOwners, migrationUsername, withOwner } from './owner';
 import { reviewSummary } from './stats';
+import { getImportState, knownUsername } from './storage';
 import type { GameEntry, SavedReview } from './types';
 
 /*
@@ -84,7 +86,8 @@ const req = <T>(r: IDBRequest<T>) =>
 export const getReview = (id: string) => tx([REVIEWS], 'readonly', (t) => req(t.objectStore(REVIEWS).get(id)) as Promise<SavedReview | undefined>);
 
 /** Saves a finished review and marks its My games entry as analyzed. */
-export function saveReview(review: SavedReview): Promise<void> {
+export async function saveReview(input: SavedReview): Promise<void> {
+  const review = withOwner(input, await knownUsername());
   return tx([REVIEWS, GAMES], 'readwrite', async (t) => {
     t.objectStore(REVIEWS).put(review);
     const games = t.objectStore(GAMES);
@@ -97,8 +100,11 @@ export function saveReview(review: SavedReview): Promise<void> {
 
 export const getGame = (id: string) => tx([GAMES], 'readonly', (t) => req(t.objectStore(GAMES).get(id)) as Promise<GameEntry | undefined>);
 
-/** Adds games, never overwriting an analyzed entry. */
-export function putGames(entries: GameEntry[]): Promise<void> {
+/** Adds games, never overwriting an analyzed entry. Each gets its owner (mine / other). */
+export async function putGames(input: GameEntry[]): Promise<void> {
+  const known = await knownUsername();
+  // An imported game belongs to the username it was imported for.
+  const entries = input.map((e) => withOwner(e, (e.imported && e.account) || known));
   return tx([GAMES], 'readwrite', async (t) => {
     const store = t.objectStore(GAMES);
     for (const e of entries) {
@@ -111,9 +117,41 @@ export function putGames(entries: GameEntry[]): Promise<void> {
 
 export const putGame = (entry: GameEntry) => putGames([entry]);
 
+/** Every saved game, newest first: the user's own and other players'. */
 export async function listGames(): Promise<GameEntry[]> {
+  await ensureOwners();
   const all = (await tx([GAMES], 'readonly', (t) => req(t.objectStore(GAMES).getAll()))) as GameEntry[];
   return all.sort((a, b) => b.endedAt - a.endedAt);
+}
+
+/** My games: only games the user played. */
+export const listMyGames = async () => (await listGames()).filter(isMine);
+
+/** Other games: reviewed games of other players. */
+export const listOtherGames = async () => (await listGames()).filter((g) => !isMine(g));
+
+const OWNERS_KEY = 'ownersMigrated';
+let ownersDone: Promise<void> | undefined;
+
+/**
+ * One-time migration (1.9): every saved game gets an owner. Games where
+ * neither player is the user's username become "other".
+ */
+export function ensureOwners(): Promise<void> {
+  ownersDone ??= (async () => {
+    if ((await chrome.storage.local.get(OWNERS_KEY))[OWNERS_KEY]) return;
+    const games = (await tx([GAMES], 'readonly', (t) => req(t.objectStore(GAMES).getAll()))) as GameEntry[];
+    const username = migrationUsername(games, (await getImportState()).username);
+    const reviews = (await tx([REVIEWS], 'readonly', (t) => req(t.objectStore(REVIEWS).getAll()))) as SavedReview[];
+    await tx([GAMES, REVIEWS], 'readwrite', (t) => {
+      for (const g of migrateOwners(games, username)) t.objectStore(GAMES).put(g);
+      for (const r of migrateOwners(reviews, username)) t.objectStore(REVIEWS).put(r);
+    });
+    await chrome.storage.local.set({ [OWNERS_KEY]: 1 });
+  })().catch(() => {
+    ownersDone = undefined;
+  });
+  return ownersDone;
 }
 
 export const gameIds = () => tx([GAMES], 'readonly', (t) => req(t.objectStore(GAMES).getAllKeys())).then((k) => new Set(k.map(String)));
@@ -126,8 +164,10 @@ export function deleteGame(id: string): Promise<void> {
   });
 }
 
-export function clearAll(): Promise<void> {
-  return tx([GAMES, REVIEWS], 'readwrite', (t) => {
+export async function clearAll(): Promise<void> {
+  await chrome.storage.local.remove(OWNERS_KEY);
+  ownersDone = undefined;
+  await tx([GAMES, REVIEWS], 'readwrite', (t) => {
     t.objectStore(GAMES).clear();
     t.objectStore(REVIEWS).clear();
   });

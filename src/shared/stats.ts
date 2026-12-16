@@ -1,5 +1,6 @@
 import { cleanOpeningName } from './game-meta';
 import { isTimeTrouble } from './moments';
+import { isMine } from './owner';
 import { phaseOf } from './phases';
 import type { Color, ColorSummary, GameEntry, Phase, SavedReview, TimeClass } from './types';
 
@@ -41,11 +42,11 @@ export interface StatsFilter {
   since?: number;
 }
 
-/** Games where we know which side the user played, matching the filter. */
+/** The user's own games (never other players' reviewed games), matching the filter. */
 export function userGames(games: GameEntry[], f: StatsFilter = {}): GameEntry[] {
   return games.filter(
     (g) =>
-      g.userColor &&
+      isMine(g) &&
       g.result !== '*' &&
       (!f.timeClass || f.timeClass === 'all' || g.timeClass === f.timeClass) &&
       (f.since === undefined || g.endedAt >= f.since),

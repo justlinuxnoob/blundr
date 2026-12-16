@@ -58,6 +58,7 @@ export const ICON = {
   pause: ui('<path d="M5.5 3.5v9M10.5 3.5v9"/>'),
   refresh: ui('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/>'),
   search: ui('<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/>'),
+  people: ui('<circle cx="6" cy="5.5" r="2.3"/><path d="M2 13c.4-2.3 2-3.6 4-3.6s3.6 1.3 4 3.6"/><path d="M10.4 3.4a2.3 2.3 0 0 1 0 4.3M11.6 9.6c1.3.4 2.2 1.6 2.4 3.4"/>'),
   stats: ui('<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>'),
   volume: ui('<path d="M2.5 6.2h2.2L8 3.5v9L4.7 9.8H2.5z"/><path d="M10.6 5.8a3 3 0 0 1 0 4.4M12.4 4.2a5.2 5.2 0 0 1 0 7.6"/>'),
   clock: ui('<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2 1.4"/>'),

@@ -17,6 +17,8 @@ export interface GameRecord {
   userColor?: Color;
   /** Chess.com username of the logged-in user who captured this game, if any. */
   account?: string;
+  /** "mine" when the user played in it, "other" for another player's game (1.9+; absent = older record). */
+  owner?: 'mine' | 'other';
   result: GameResult;
   termination?: string;
   timeControl?: string;
@@ -108,17 +110,27 @@ export interface Settings {
 }
 
 /** What the content script knows about the current Chess.com tab. */
+export interface PageGame {
+  /** Chess.com game id from the URL, when there is one. */
+  gameId?: string;
+  /** The players' names as the page shows them. */
+  players?: string[];
+  /** The logged-in user, only when they are one of the players. */
+  account?: string;
+}
+
 export type PageState =
   | { kind: 'none' }
-  | { kind: 'playing' }
-  | { kind: 'unknown' }
-  | { kind: 'finished'; game: GameRecord | null };
+  | ({ kind: 'playing' | 'spectating' | 'unknown' } & PageGame)
+  | ({ kind: 'finished'; game: GameRecord | null } & PageGame);
 
 export type Message =
   | { type: 'page-state'; playing: boolean }
   | { type: 'game-finished'; game: GameRecord }
   | { type: 'open-review'; game?: GameRecord; id?: string }
-  | { type: 'get-page-state' };
+  | { type: 'get-page-state' }
+  /** Looks a game up in the public archive (only finished games are there). */
+  | { type: 'resolve-game'; gameId: string; players: string[]; account?: string };
 
 export type TimeClass = 'bullet' | 'blitz' | 'rapid' | 'daily';
 export type Phase = 'opening' | 'middlegame' | 'endgame';

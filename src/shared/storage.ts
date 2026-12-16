@@ -1,3 +1,4 @@
+import { lockingTabs, type PlayingMap } from './fair-play';
 import type { GameRecord, Settings } from './types';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -87,15 +88,27 @@ export async function setBatchState(s: BatchState): Promise<void> {
   await chrome.storage.local.set({ batch: s });
 }
 
-/* ---------- Fair play: is a game being played in any Chess.com tab? ---------- */
+/** The user's Chess.com username, as given for the import (lowercase), if any. */
+export async function knownUsername(): Promise<string | undefined> {
+  return (await getImportState()).username || undefined;
+}
 
-/** Tabs report "playing" with a heartbeat; stale entries are ignored. */
-const PLAYING_TTL = 20_000;
+/* ---------- Fair play: is the user playing a game in any Chess.com tab? ---------- */
 
+async function tabExists(tabId: number): Promise<boolean> {
+  try {
+    return !!(await chrome.tabs.get(tabId));
+  } catch {
+    return false;
+  }
+}
+
+/** True while a tab reports the user's own game in progress (fresh heartbeat, tab still open). */
 export async function isAnyGameInProgress(): Promise<boolean> {
   const { playing } = await chrome.storage.session.get('playing');
-  const now = Date.now();
-  return Object.values((playing ?? {}) as Record<string, number>).some((t) => now - t < PLAYING_TTL);
+  const fresh = lockingTabs((playing ?? {}) as PlayingMap, Date.now());
+  for (const id of fresh) if (await tabExists(id)) return true;
+  return false;
 }
 
 /** Calls back whenever the in-progress status may have changed. */

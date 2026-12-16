@@ -36,7 +36,7 @@ The game-end card (shown here on a plain background; on Chess.com it sits in the
 ## Features
 
 - **Game-end card** in the top-right corner of Chess.com with the result and a *Review game* button. Rendered in a Shadow DOM so Chess.com's styles can't break it. Hides itself after 20 seconds.
-- **Toolbar popup**: *Review this game* on a finished game page, otherwise *Review last game*. During a game it only says *Finish your game first*.
+- **Toolbar popup**: *Review this game* on any finished game: yours or other players', on game pages (`/game/live/…`, `/game/daily/…`), analysis pages (`/analysis/game/live/…`, `/analysis/game/daily/…`) and review pages. Otherwise *Review last game*. During your own game it only says *Finish your game first*. On someone else's game that is still running it says *Not over yet*.
 - **Fast on any PC.** Stockfish 19 (WebAssembly, Lite NNUE) runs in several Web Workers in parallel. The eval graph, accuracy and mistakes appear within a few seconds, then the analysis refines in the background.
 - **Move classifications** using chess.com's published expected-points cutoffs on a rating-aware win-chance curve: Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder. Icons appear in the move list and on the board. Brilliant, Great and Miss are conservative: when in doubt, a move is just Best. Book moves come from the [Lichess opening database](https://github.com/lichess-org/chess-openings) (about 3,900 named lines).
 - **Wrong label?** Under the current move, a small link opens a pre-filled GitHub issue with the position, the move, Blundr's label and the version (no player names). Nothing is sent unless you submit the issue yourself.
@@ -46,7 +46,8 @@ The game-end card (shown here on a plain background; on Chess.com it sits in the
 - **Eval bar and eval graph**. Click the graph to jump to a move.
 - **Time chart**: time spent on every move from the PGN clock data, with blunders made under 30 seconds left flagged as *Time trouble*.
 - **Import your history**: bring in past games from Chess.com's public archive (last month, 3 months, 12 months or all time). New games sync automatically when you open My games (at most once an hour), or with *Sync new games*.
-- **My games**: every game in one list, with filters for time control, result and analyzed/not analyzed, plus opponent search. Stays fast with thousands of games. Opening a game analyzes it on the spot; reviews reopen instantly.
+- **My games**: every game you played in one list, with filters for time control, result and analyzed/not analyzed, plus opponent search. Stays fast with thousands of games. Opening a game analyzes it on the spot; reviews reopen instantly.
+- **Other games**: reviewed games between other players, in their own list. They reopen and analyze like your own, but never count in Stats, *Analyze all* or My games, and nobody is marked *You*.
 - **Analyze all**: analyzes imported games in the background, newest first, on at most half your CPU cores. Pause and resume any time. It continues where it left off the next time you open My games.
 - **Stats**: rating over time per time control (one point per day, with a break in the line where you didn't play for a while), win/draw/loss overall and by color, and your openings with win rates (best and worst highlighted). From analyzed games: accuracy over time, blunders per game and by game phase, and how many blunders happen in time trouble. Filter by time control and period.
 - **Review board**: dots show the legal moves of a selected piece (rings on captures), the last move and a king in check are highlighted, and pieces slide when you step through the game. Recorded wooden move, capture and castle sounds, a soft tone on check and promotion, and a short chime at the end of the game, with a volume slider (can be turned off).
@@ -243,8 +244,10 @@ Cells show *first results / done*. v1.1 showed nothing until it was done. Run `n
 Chess.com does not allow assistance during a game. Blundr is built around that:
 
 - The content script on Chess.com never runs an engine and never shows evaluations. It only reads the page to tell whether a game is in progress or over.
-- A game counts as finished only on positive evidence (the game-over dialog, a result in the move list, or post-game buttons). Anything else on a game page is treated as in progress.
-- While any Chess.com tab has a game in progress, the popup, review page and My games show only *Finish your game first*, and a running analysis is stopped.
+- A game counts as finished only on positive evidence (the game-over dialog, a result in the move list, post-game buttons, an analysis page, or the game being in the public archive, which only lists finished games). Anything else on a game page is treated as in progress.
+- While **you** are playing (the page shows resign, draw or abort buttons, or the logged-in user is one of the players of a running game), the popup, review page, My games and Stats show only *Finish your game first*, and a running analysis is stopped.
+- Watching someone else's live game doesn't lock anything. Blundr just doesn't offer a review of that game until it's over. The logged-in user comes from the profile link in Chess.com's site navigation (or the username you imported). Links inside the game's own panels never count. When Blundr can't tell who is logged in, a running game counts as yours.
+- The lock belongs to the tab that set it. It clears when the game ends, the tab closes or loads another page, or the tab stops sending its 5-second heartbeat (after 20 seconds).
 - Aborted games are ignored.
 
 ## Install (unpacked)
@@ -285,11 +288,11 @@ tests/                   Vitest tests
 
 My games → **Import games**. The username is filled in automatically when Blundr has seen you logged in on Chess.com. Blundr reads the public archive index (`/pub/player/{username}/games/archives`), then each monthly archive, one request at a time with a short pause between requests. Games already in My games are skipped (by game ID), and variants like Chess960 are left out. Imported games show as *Not analyzed* until you open them or run *Analyze all*.
 
-Stats only count games where Blundr knows which side you played, which is every imported game. Blunder phases: *opening* is the first 10 moves; *endgame* starts when 6 or fewer knights, bishops, rooks and queens are left.
+Stats only count your own games: every imported game, and captured games where you are one of the players. Reviewed games of other players are in Other games and never count. Blunder phases: *opening* is the first 10 moves; *endgame* starts when 6 or fewer knights, bishops, rooks and queens are left.
 
 ## How a game gets into Blundr
 
-1. When a game ends, the content script reads the moves, players and result from the page. "You" is only set when the page shows the logged-in Chess.com username. Otherwise Blundr uses neutral wording like "White won".
+1. When your game ends, the content script reads the moves, players and result from the page. For any other finished game, *Review this game* in the toolbar menu does the same. Each saved game gets an owner: *mine* if your Chess.com username (from the import, or the logged-in user the page shows) is one of the players, otherwise *other*. "You" is only shown on your own games; elsewhere Blundr uses neutral wording like "White won". Games saved by versions before 1.9 were sorted the same way once, on update.
 2. Blundr looks the game up in the public Chess.com API (`https://api.chess.com/pub/player/{username}/games/{YYYY}/{MM}`) for the official PGN, ratings, time control and clock times. Games against bots aren't in the public archive, so those use the moves read from the page (no clock chart).
 3. The review page analyzes the game (see *How the analysis works*) and saves the result to IndexedDB.
 

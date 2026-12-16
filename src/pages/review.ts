@@ -16,13 +16,14 @@ import { classifyMove, type ClassifyResult } from '../shared/classify';
 import { terminalEval, toPositionEval } from '../shared/evaluate';
 import { VariationTree, isMain, isPromotion, legalDests, type Cursor, type VarNode } from '../shared/variations';
 import { enrichFromApi } from '../shared/chesscom';
-import { getGame, getReview, putGame, saveReview } from '../shared/db';
+import { ensureOwners, getGame, getReview, putGame, saveReview } from '../shared/db';
+import { withOwner } from '../shared/owner';
 import { entryFromRecord } from '../shared/game-meta';
 import { assembleReview, movesFromResults, parseGame, ratingsOf, totals, type ParsedGame } from '../engine/review-builder';
 import { escapeHtml, formatDate, formatTimeControl, outcomeFor } from '../shared/format';
 import { CLASS_COLOR, ICON, classIcon } from '../shared/icons';
 import { clockData, formatClock, isTimeTrouble, keyMoments } from '../shared/moments';
-import { getPendingGame, getSettings, putPendingGame, watchGameInProgress } from '../shared/storage';
+import { getPendingGame, getSettings, knownUsername, putPendingGame, watchGameInProgress } from '../shared/storage';
 import type { Classification, Color, GameRecord, MoveReview, PositionEval, Settings } from '../shared/types';
 import { blockedHtml, renderTopbar } from './lib/chrome-ui';
 import { initBoardLook } from './lib/board-look';
@@ -138,6 +139,7 @@ async function start() {
   app.innerHTML = loadingHtml();
   sizeBoard();
 
+  await ensureOwners();
   const saved = await getReview(gameId);
   if (saved) {
     loadGame(saved);
@@ -153,6 +155,8 @@ async function start() {
 
   let rec: GameRecord | undefined = (await getGame(gameId)) ?? (await getPendingGame(gameId));
   if (!rec) return showMessage('Game not found', 'It may have been deleted.');
+  // "You" only when the user played in this game.
+  rec = withOwner(rec, await knownUsername());
   if (rec.source === 'dom') {
     const rich = await Promise.race([enrichFromApi(rec), new Promise<GameRecord>((r) => setTimeout(() => r(rec!), 8000))]);
     if (rich.source === 'api') {
