@@ -27,7 +27,8 @@ WHAT YOU GET
 • Eval bar and eval graph; click the graph to jump to any move
 • Time chart showing how long each move took, with blunders in time trouble flagged
 • Import your past games and see your stats: rating over time, results by color, best and worst openings, accuracy trend, and when your blunders happen
-• My games: every game in one fast, filterable list; analyze them all in the background
+• My games: every game you played in one fast, filterable list; analyze them all in the background
+• Other games: review any finished game between other players, kept apart from your own games and stats
 • Fast on any computer: results in seconds, refined in the background
 • Board themes and two analysis strengths
 
@@ -37,7 +38,7 @@ NO ACCOUNT, NO SUBSCRIPTION
 • No analytics, no tracking, no ads
 
 FAIR PLAY FIRST
-Blundr never analyzes a game in progress. While you are playing, it only shows "Finish your game first". The engine starts after the result is final.
+Blundr never analyzes a game in progress. While you are playing, it only shows "Finish your game first". The engine starts after the result is final. Watching someone else's live game doesn't lock Blundr; it just won't review that game until it ends.
 
 OPEN SOURCE
 Free software under the GPLv3: https://github.com/justlinuxnoob/blundr
@@ -46,7 +47,7 @@ Works with Chess.com. Blundr is not affiliated with or endorsed by Chess.com.
 
 ## Permission justifications (for the review form)
 
-- **storage**: Saves settings, the last finished game, and a list of tabs with a game in progress so the extension stays disabled during play.
+- **storage**: Saves settings, the last finished game, and a list of tabs where your own game is in progress, so the extension stays disabled while you play.
 - **Host permission api.chess.com**: Downloads the official PGN of a game the user just finished from Chess.com's public read-only API.
 - **Content script on www.chess.com**: Detects when a game has ended, reads the move list, and shows the review prompt. It does not analyze positions.
 - **wasm-unsafe-eval (CSP)**: Required to run the bundled Stockfish chess engine (WebAssembly). No remote code is loaded.
@@ -61,6 +62,6 @@ Does not collect or use any user data.
 
 ## Assets
 
-- Icon 128×128: `public/icons/icon128.png`
+- Icon 128×128: `docs/store/icon-128x128.png` (the same file as `public/icons/icon128.png`)
 - Screenshots 1280×800 (five, in this order): `docs/store/review-overview-1280x800.png`, `review-moves-1280x800.png`, `review-dots-1280x800.png`, `stats-1280x800.png`, `settings-1280x800.png`
 - Small promo tile 440×280: to do

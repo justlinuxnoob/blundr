@@ -155,7 +155,6 @@ export function ensureOwners(): Promise<void> {
 }
 
 export const gameIds = () => tx([GAMES], 'readonly', (t) => req(t.objectStore(GAMES).getAllKeys())).then((k) => new Set(k.map(String)));
-export const countGames = () => tx([GAMES], 'readonly', (t) => req(t.objectStore(GAMES).count()));
 
 export function deleteGame(id: string): Promise<void> {
   return tx([GAMES, REVIEWS], 'readwrite', (t) => {

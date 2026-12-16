@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" width="72" height="72" alt="Blundr logo">
+  <img src="assets/logo.svg" width="128" height="128" alt="Blundr logo">
 </p>
 
 <h1 align="center">Blundr</h1>
@@ -15,7 +15,7 @@ Blundr is a Chrome extension (Manifest V3). When a game on Chess.com ends, a car
 
 ## Screenshots
 
-The [Opera Game](https://en.wikipedia.org/wiki/Opera_Game) (Morphy, 1858) with sample 10-minute clocks; Stats and My games use generated sample games.
+The [Opera Game](https://en.wikipedia.org/wiki/Opera_Game) (Morphy, 1858) with sample 10-minute clocks. It's a game between other players, so it sits in Other games. Stats and My games use generated sample games of a fictional player.
 
 | Overview | Moves and a variation |
 | --- | --- |
@@ -25,9 +25,13 @@ The [Opera Game](https://en.wikipedia.org/wiki/Opera_Game) (Morphy, 1858) with s
 | --- | --- |
 | ![Queen selected with legal-move dots](docs/screenshots/review-dots.png) | ![Stats](docs/screenshots/stats.png) |
 
-| My games | Settings | Toolbar popup |
-| --- | --- | --- |
-| ![My games](docs/screenshots/games.png) | ![Settings](docs/screenshots/settings.png) | ![Toolbar popup](docs/screenshots/popup.png) |
+| My games | Other games |
+| --- | --- |
+| ![My games](docs/screenshots/games.png) | ![Other games](docs/screenshots/other-games.png) |
+
+| Settings | Toolbar popup |
+| --- | --- |
+| ![Settings](docs/screenshots/settings.png) | ![Toolbar popup](docs/screenshots/popup.png) |
 
 The game-end card (shown here on a plain background; on Chess.com it sits in the top-right corner):
 
@@ -271,6 +275,7 @@ npm run zip        # builds and zips dist/ into release/blundr-<version>.zip (ne
 npm run icons      # re-renders public/icons/*.png from assets/logo.svg
 npm run openings   # rebuilds src/shared/openings-data.ts from the Lichess chess-openings dataset
 npm run sounds -- <impact-sounds dir> <interface-sounds dir>   # rebuilds public/sounds/*.ogg from Kenney's packs (needs ffmpeg)
+npm run screenshots   # rebuilds docs/screenshots and docs/store from sample data (after npm run build; needs puppeteer: npm i --no-save puppeteer)
 ```
 
 ```

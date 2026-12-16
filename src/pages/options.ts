@@ -2,7 +2,8 @@ import '@fontsource-variable/inter';
 import './styles/base.css';
 import './page.css';
 import { BUDGETS } from '../engine/engine';
-import { clearAll, countGames } from '../shared/db';
+import { clearAll, listGames } from '../shared/db';
+import { isMine } from '../shared/owner';
 import { clearPendingGames, getSettings, saveSettings } from '../shared/storage';
 import type { BoardTheme, DepthSetting, PieceSet, Settings } from '../shared/types';
 import { confirmDialog, renderTopbar, toast } from './lib/chrome-ui';
@@ -24,7 +25,9 @@ let preview: Sounds | null = null;
 
 async function render() {
   settings = await getSettings();
-  const count = await countGames().catch(() => 0);
+  const saved = await listGames().catch(() => []);
+  const mine = saved.filter(isMine).length;
+  const others = saved.length - mine;
   app.innerHTML = `<div class="page settings">
     <div class="page-head"><div><h1>Settings</h1></div></div>
 
@@ -100,8 +103,8 @@ async function render() {
       </div>
 
       <div class="section">
-        <div><h3>Saved games</h3><p class="num">${count} game${count === 1 ? '' : 's'} in My games.</p></div>
-        <button class="btn danger" id="wipe" ${count ? '' : 'disabled'}>Delete all saved games</button>
+        <div><h3>Saved games</h3><p class="num">${mine.toLocaleString()} game${mine === 1 ? '' : 's'} in My games${others ? `, ${others.toLocaleString()} in Other games` : ''}.</p></div>
+        <button class="btn danger" id="wipe" ${saved.length ? '' : 'disabled'}>Delete all saved games</button>
       </div>
     </div>
   </div>`;
@@ -159,7 +162,7 @@ async function render() {
   document.getElementById('wipe')!.addEventListener('click', async () => {
     const ok = await confirmDialog({
       title: 'Delete all saved games?',
-      body: `This permanently removes ${count} game${count === 1 ? '' : 's'} and their analysis from this browser. This can't be undone.`,
+      body: `This permanently removes ${saved.length.toLocaleString()} game${saved.length === 1 ? '' : 's'} and their analysis from this browser. This can't be undone.`,
       confirm: 'Delete all',
       danger: true,
     });
