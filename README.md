@@ -275,7 +275,8 @@ npm run zip        # builds and zips dist/ into release/blundr-<version>.zip (ne
 npm run icons      # re-renders public/icons/*.png from assets/logo.svg
 npm run openings   # rebuilds src/shared/openings-data.ts from the Lichess chess-openings dataset
 npm run sounds -- <impact-sounds dir> <interface-sounds dir>   # rebuilds public/sounds/*.ogg from Kenney's packs (needs ffmpeg)
-npm run screenshots   # rebuilds docs/screenshots and docs/store from sample data (after npm run build; needs puppeteer: npm i --no-save puppeteer)
+npm run screenshots   # rebuilds docs/screenshots from sample data (after npm run build; needs puppeteer: npm i --no-save puppeteer)
+npm run store         # Chrome Web Store set in docs/store: numbered screenshots, promo tiles, icon (24-bit PNG, no alpha)
 ```
 
 ```

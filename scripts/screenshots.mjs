@@ -1,4 +1,4 @@
-// README and Chrome Web Store screenshots, from sample data in a fresh headless Chrome.
+// README screenshots (and the source for the store set), from sample data in a fresh headless Chrome.
 //
 //   npm run build
 //   npm i --no-save puppeteer      (or PUPPETEER=/path/to/puppeteer/lib/puppeteer/puppeteer.js)
@@ -8,7 +8,7 @@
 // players, so it lives in Other games) and ~170 generated games of a fictional
 // "Sample Player" against fictional opponents (names with spaces, which aren't
 // valid Chess.com usernames). Nothing is fetched from Chess.com.
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,6 @@ const { default: puppeteer } = await import(process.env.PUPPETEER ?? 'puppeteer'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const EXT = join(root, 'dist');
 const SHOTS = join(root, 'docs/screenshots');
-const STORE = join(root, 'docs/store');
 const W = 1280;
 const H = 800;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -152,7 +151,6 @@ const snap = async (page, name) => {
 };
 
 mkdirSync(SHOTS, { recursive: true });
-mkdirSync(STORE, { recursive: true });
 
 // Seed: the import username, the latest win as the popup's last game, My games and the Opera Game.
 const lastWin = games.filter((g) => (g.result === '1-0') === (g.userColor === 'white') && g.result !== '1/2-1/2').at(-1);
@@ -281,9 +279,4 @@ await snap(pop, 'popup');
 await browser.close();
 rmSync(profile, { recursive: true, force: true });
 
-// The Chrome Web Store set: five 1280×800 screenshots and the 128×128 icon.
-for (const name of ['review-overview', 'review-moves', 'review-dots', 'stats', 'settings']) {
-  copyFileSync(join(SHOTS, `${name}.png`), join(STORE, `${name}-1280x800.png`));
-}
-copyFileSync(join(root, 'public/icons/icon128.png'), join(STORE, 'icon-128x128.png'));
-console.log(errors.length ? `Page errors:\n${errors.join('\n')}` : 'Screenshots written to docs/screenshots and docs/store');
+console.log(errors.length ? `Page errors:\n${errors.join('\n')}` : 'Screenshots written to docs/screenshots. Run npm run store for the store set.');

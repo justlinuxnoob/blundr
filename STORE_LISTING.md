@@ -62,6 +62,9 @@ Does not collect or use any user data.
 
 ## Assets
 
-- Icon 128×128: `docs/store/icon-128x128.png` (the same file as `public/icons/icon128.png`)
-- Screenshots 1280×800 (five, in this order): `docs/store/review-overview-1280x800.png`, `review-moves-1280x800.png`, `review-dots-1280x800.png`, `stats-1280x800.png`, `settings-1280x800.png`
-- Small promo tile 440×280: to do
+All in `docs/store/`, 24-bit PNG without alpha, rebuilt with `npm run store`:
+
+- Icon 128×128: `icon-128x128.png` (96 px logo with 16 px padding, on the dark background)
+- Screenshots 1280×800, in upload order: `1-review-overview.png`, `2-review-moves.png`, `3-review-dots.png`, `4-stats.png`, `5-settings.png`
+- Small promo tile 440×280: `promo-small-440x280.png`
+- Marquee promo tile 1400×560: `promo-marquee-1400x560.png`
