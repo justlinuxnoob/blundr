@@ -2,7 +2,8 @@ import { Chess, type Move } from 'chess.js';
 import { expectedPoints } from './analysis';
 import { brilliance, type Brilliance } from './brilliant';
 import { CLASSIFY, PIECE_VALUE } from './classify-config';
-import type { Classification, Color, PositionEval } from './types';
+import { trickyInfo } from './tricky';
+import type { Classification, Color, PositionEval, ReplyLine, TrickyInfo } from './types';
 
 /* ------------------------------ Material & exchanges ------------------------------ */
 
@@ -178,6 +179,10 @@ export interface ClassifyInput {
   provisional?: boolean;
   /** Precomputed facts about the move (computed here when missing). */
   facts?: MoveFacts;
+  /** The opponent's best three replies after the move (MultiPV 3), for Tricky. */
+  replies?: ReplyLine[];
+  /** The opponent's actual reply and the eval after it (did they fall for a Tricky move?). */
+  next?: { uci: string; post: PositionEval };
 }
 
 /** Static facts about a move that don't depend on the engine. */
@@ -246,11 +251,20 @@ export interface ClassifyResult {
   winAfter: number;
   /** How the move scored as a sacrifice, when it is one. */
   brilliance?: Brilliance;
+  /** Set when the classification is "tricky". */
+  tricky?: TrickyInfo;
 }
 
 const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
 
 export function classifyMove(input: ClassifyInput): ClassifyResult {
+  const r = classifyBase(input);
+  if (!input.replies || input.provisional) return r;
+  const tricky = trickyInfo({ ...input, classification: r.classification, loss: r.loss, winBefore: r.winBefore, replies: input.replies });
+  return tricky ? { ...r, classification: 'tricky', tricky } : r;
+}
+
+function classifyBase(input: ClassifyInput): ClassifyResult {
   const { pre, post, mover, uci, rating } = input;
   const winBefore = expectedPoints(pre, mover, rating);
   const winAfter = expectedPoints(post, mover, rating);

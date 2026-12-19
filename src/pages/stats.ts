@@ -4,7 +4,7 @@ import './page.css';
 import { listMyGames } from '../shared/db';
 import { escapeHtml } from '../shared/format';
 import { logoMark } from '../shared/icons';
-import { getImportState, watchGameInProgress } from '../shared/storage';
+import { getImportState, getSettings, watchGameInProgress } from '../shared/storage';
 import { analyzedStats, dailyRatings, openingsTable, pct, ratingSeries, rollingAverage, userGames, wdl, type Wdl } from '../shared/stats';
 import type { GameEntry, Phase, TimeClass } from '../shared/types';
 import { blockedHtml, renderTopbar } from './lib/chrome-ui';
@@ -92,6 +92,7 @@ async function render() {
   const ratings = ratingSeries(list);
   const openings = openingsTable(list).slice(0, 12);
   const a = analyzedStats(list);
+  const showTricky = (await getSettings()).showTricky;
   /** Time controls with rated games, in a fixed order for the legend, chart and current ratings. */
   const ratedTcs = (['rapid', 'blitz', 'bullet', 'daily'] as TimeClass[]).filter((c) => ratings[c]?.length);
   const latest = ratedTcs.map((c) => [c, ratings[c]![ratings[c]!.length - 1].rating] as const);
@@ -164,6 +165,7 @@ async function render() {
     <div class="kpis">
       <div class="card panel kpi"><div class="big-num num">${a.avgAccuracy.toFixed(1)}</div><div class="label">Average accuracy</div></div>
       <div class="card panel kpi"><div class="big-num num">${a.blundersPerGame.toFixed(2)}</div><div class="label">Blunders per game · ${a.mistakesPerGame.toFixed(2)} mistakes · ${a.missesPerGame.toFixed(2)} misses</div></div>
+      ${showTricky ? `<div class="card panel kpi"><div class="big-num num">${a.trickyPerGame.toFixed(2)}</div><div class="label">Tricky moves per game · opponents fell for ${a.trickyFell}</div></div>` : ''}
       <div class="card panel kpi"><div class="big-num num">${a.timeTrouble.withClock ? `${a.timeTrouble.pct.toFixed(0)}%` : '—'}</div><div class="label">${
           a.timeTrouble.withClock
             ? `of blunders made with under 30 s left (${a.timeTrouble.blunders} of ${a.timeTrouble.withClock})`

@@ -2,8 +2,9 @@ import { expectedPoints } from '../shared/analysis';
 import { brilliantCandidate } from '../shared/brilliant';
 import { classifyMove, moveFacts, type ClassifyResult, type MoveFacts } from '../shared/classify';
 import { CLASSIFY } from '../shared/classify-config';
-import { terminalEval, toPositionEval } from '../shared/evaluate';
-import type { Color, PositionEval } from '../shared/types';
+import { terminalEval, toPositionEval, toReplyLines } from '../shared/evaluate';
+import { trickyCandidate } from '../shared/tricky';
+import type { Color, PositionEval, ReplyLine } from '../shared/types';
 import type { AnalyzeOptions, Budget } from './engine';
 import type { EnginePool } from './pool';
 
@@ -20,6 +21,9 @@ import type { EnginePool } from './pool';
  *     it re-searched with a bigger budget (a shallow search that misses the
  *     refutation makes a good move look bad). A move that turns out to be a
  *     Great/Brilliant candidate after the full pass gets a 2-line search.
+ *  5. Tricky: a Good-or-better move whose quick 2-line pass already shows the
+ *     opponent's 2nd reply clearly worse gets a 3-line search of the position
+ *     after it (about 2 positions per game).
  *
  * Every search starts with a cleared hash, and each phase starts only when the
  * previous one is finished, so results don't depend on how many workers ran. Brilliant/Great are only awarded once the
@@ -46,7 +50,9 @@ export interface MoveResult extends ClassifyResult {
 export interface AnalysisStats {
   quickMs: number;
   totalMs: number;
-  searches: { quick: number; full: number; multipv: number; recheck: number; verify: number };
+  /** Time spent on the Tricky pass. */
+  trickyMs: number;
+  searches: { quick: number; full: number; multipv: number; recheck: number; verify: number; tricky: number };
   bookPlies: number;
 }
 
@@ -60,7 +66,8 @@ export class GameAnalysis {
   readonly stats: AnalysisStats = {
     quickMs: 0,
     totalMs: 0,
-    searches: { quick: 0, full: 0, multipv: 0, recheck: 0, verify: 0 },
+    trickyMs: 0,
+    searches: { quick: 0, full: 0, multipv: 0, recheck: 0, verify: 0, tricky: 0 },
     bookPlies: 0,
   };
   private quickEvals: (PositionEval | undefined)[];
@@ -68,6 +75,8 @@ export class GameAnalysis {
   private bookPlies: number;
   private verified = new Set<number>();
   private facts = new Map<number, MoveFacts>();
+  /** The side to move's best three moves at a position, from the Tricky pass. */
+  private replies = new Map<number, ReplyLine[]>();
 
   constructor(
     private fens: string[],
@@ -169,6 +178,27 @@ export class GameAnalysis {
       );
     }
     if (this.cancelled) return;
+
+    // Tricky: 3 lines for the opponent, only where the quick pass hints at a single good reply.
+    const t1 = performance.now();
+    for (let k = b; k < this.plies.length; k++) this.classify(k);
+    const tricky = [];
+    for (let k = b; k < this.plies.length; k++) {
+      const r = this.results[k];
+      const i = k + 1;
+      if (!r || r.provisional || this.quality[i] === 'terminal') continue;
+      if (trickyCandidate(r.classification, r.loss, r.winBefore, this.plies[k].color, this.quickEvals[i])) tricky.push(i);
+    }
+    await Promise.all(
+      tricky.map((i) =>
+        this.search(i, { nodes: this.budget.tricky, multipv: 3 }).then((r) => {
+          this.stats.searches.tricky++;
+          this.replies.set(i, toReplyLines(this.fens[i], r));
+        }),
+      ),
+    );
+    this.stats.trickyMs = performance.now() - t1;
+    if (this.cancelled) return;
     for (let k = 0; k < this.plies.length; k++) this.classify(k);
     this.done = true;
     this.stats.totalMs = performance.now() - t0;
@@ -267,6 +297,8 @@ export class GameAnalysis {
       lastTurn: k >= 2 && k - 2 >= this.bookPlies ? { best: this.evals[k - 2]?.best, played: this.plies[k - 2].uci } : undefined,
       provisional,
       facts: this.factsFor(k),
+      replies: this.replies.get(k + 1),
+      next: this.plies[k + 1] && this.evals[k + 2] ? { uci: this.plies[k + 1].uci, post: this.evals[k + 2]! } : undefined,
     });
     this.results[k] = { ...r, provisional };
   }

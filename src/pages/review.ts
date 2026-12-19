@@ -24,7 +24,8 @@ import { escapeHtml, formatDate, formatTimeControl, outcomeFor } from '../shared
 import { CLASS_COLOR, ICON, classIcon } from '../shared/icons';
 import { clockData, formatClock, isTimeTrouble, keyMoments } from '../shared/moments';
 import { getPendingGame, getSettings, knownUsername, putPendingGame, watchGameInProgress } from '../shared/storage';
-import type { Classification, Color, GameRecord, MoveReview, PositionEval, Settings } from '../shared/types';
+import { withTrickySetting } from '../shared/tricky';
+import type { Classification, Color, GameRecord, MoveReview, PositionEval, Settings, TrickyInfo } from '../shared/types';
 import { blockedHtml, renderTopbar } from './lib/chrome-ui';
 import { initBoardLook } from './lib/board-look';
 import { Sounds, soundForSan } from './lib/sound';
@@ -55,6 +56,8 @@ let game: GameRecord;
 let plies: Ply[] = [];
 let fens: string[] = [];
 let evals: (PositionEval | undefined)[] = [];
+/** Moves as analyzed (saved as is) and as shown (Tricky folded into its base class when the setting is off). */
+let rawMoves: (MoveReview | undefined)[] = [];
 let moves: (MoveReview | undefined)[] = [];
 let clocks: ReturnType<typeof clockData>;
 let parsed: ParsedGame;
@@ -87,9 +90,17 @@ let sounds: Sounds | null = null;
 renderTopbar('review');
 initBoardLook((next) => {
   if (!settings) return;
+  const trickyChanged = next.showTricky !== undefined && next.showTricky !== settings.showTricky;
   settings = { ...settings, ...next };
   sounds?.setEnabled(settings.sounds);
   sounds?.setVolume(settings.soundVolume);
+  if (trickyChanged && plies.length) {
+    moves = withTrickySetting(rawMoves, settings.showTricky);
+    if (quickDone) renderOverview();
+    updateMoveCells();
+    renderGraph();
+    update();
+  }
 });
 
 void (async () => {
@@ -144,7 +155,8 @@ async function start() {
   if (saved) {
     loadGame(saved);
     evals = saved.positions;
-    moves = saved.moves;
+    rawMoves = saved.moves;
+    moves = withTrickySetting(rawMoves, settings.showTricky);
     opening = saved.opening ?? opening;
     reviewLabel = saved.budget ?? `depth ${saved.depth}`;
     done = true;
@@ -183,7 +195,8 @@ function loadGame(rec: GameRecord): boolean {
   plies = g.plies.map((p) => ({ ...p, from: p.from as Key, to: p.to as Key }));
   clocks = g.clocks;
   evals = new Array(fens.length).fill(undefined);
-  moves = new Array(plies.length).fill(undefined);
+  rawMoves = new Array(plies.length).fill(undefined);
+  moves = rawMoves;
   tree = new VariationTree(fens, plies);
   return true;
 }
@@ -252,7 +265,8 @@ function syncFromAnalysis() {
   const a = analysis;
   if (!a) return;
   for (let i = 0; i < fens.length; i++) evals[i] = a.evals[i];
-  moves = movesFromResults(parsed, a.results);
+  rawMoves = movesFromResults(parsed, a.results);
+  moves = withTrickySetting(rawMoves, settings.showTricky);
 }
 
 let syncFrame = 0;
@@ -289,7 +303,7 @@ function computeTotals() {
 }
 
 async function finish() {
-  const review = assembleReview(game, parsed, evals, moves, reviewLabel);
+  const review = assembleReview(game, parsed, evals, rawMoves, reviewLabel);
   done = true;
   try {
     await saveReview(review);
@@ -584,7 +598,8 @@ function renderOverview() {
     done = false;
     quickDone = false;
     evals = evals.map(() => undefined);
-    moves = moves.map(() => undefined);
+    rawMoves = rawMoves.map(() => undefined);
+    moves = rawMoves;
     renderMoveList();
     renderPlayers();
     renderGraph();
@@ -728,6 +743,7 @@ function sanLine(fen: string, uciMoves: string[], max = 6): { no: string; san: s
 const PHRASE: Record<Classification, string> = {
   brilliant: 'is brilliant',
   great: 'is a great move',
+  tricky: 'is tricky',
   book: 'is a book move',
   best: 'is the best move',
   excellent: 'is excellent',
@@ -770,6 +786,7 @@ function renderInsight() {
   if (m.clockBefore !== undefined) meta.push(`${formatClock(m.timeSpent ?? 0)} spent · ${formatClock(m.clockLeft ?? 0)} left`);
 
   let body = '';
+  if (m.classification === 'tricky' && m.tricky) body = trickyNote(k, m.tricky);
   if (!NO_ARROW.includes(m.classification) && pre.best && pre.best !== p.uci) {
     const line = sanLine(p.fenBefore, pre.pv.length ? pre.pv : [pre.best]);
     if (line.length) {
@@ -786,6 +803,18 @@ function renderInsight() {
     <p class="muted small num ins-meta"><span>${meta.join(' · ')}${isTimeTrouble(m) ? ' <span class="tt">Time trouble</span>' : ''}</span>${
       done ? `<a class="wrong-label" href="${escapeHtml(reportUrl(k, pre))}" target="_blank" rel="noopener noreferrer" title="Report this label on GitHub (opens a pre-filled issue with the position only)">Wrong label?</a>` : ''
     }</p>${body}`;
+}
+
+/** "Tricky! Your opponent fell for it." plus the one reply that holds, and the trap. */
+function trickyNote(k: number, t: TrickyInfo): string {
+  const p = plies[k];
+  const opp: Color = p.color === 'white' ? 'black' : 'white';
+  const who = game.userColor === p.color ? 'Your opponent' : game.userColor === opp ? 'You' : opp === 'white' ? 'White' : 'Black';
+  const reply = sanLine(p.fenAfter, [t.reply], 1)[0]?.san;
+  const parts = [reply ? `Only ${escapeHtml(reply)} holds.` : 'Only one reply holds.'];
+  if (t.trap && t.trap !== reply) parts.push(`${escapeHtml(t.trap)} looks natural but loses.`);
+  const head = t.fell ? `Tricky! ${who} fell for it.` : 'Tricky: hard to answer.';
+  return `<p class="tricky-note"><b>${head}</b> ${parts.join(' ')}</p>`;
 }
 
 /** Pre-filled GitHub issue for the label of game move k: the position and engine view only, no names. */
@@ -985,7 +1014,7 @@ function renderGraph() {
   const area = last >= 0 ? `${line}L${x(last).toFixed(1)},${H}L0,${H}Z` : '';
   const dots = moves
     .map((m, k) => {
-      if (!m || !['inaccuracy', 'mistake', 'miss', 'blunder', 'brilliant', 'great'].includes(m.classification)) return '';
+      if (!m || !['inaccuracy', 'mistake', 'miss', 'blunder', 'brilliant', 'great', 'tricky'].includes(m.classification)) return '';
       const e = evals[k + 1]!;
       return `<circle cx="${x(k + 1)}" cy="${y(e.win)}" r="3.5" fill="${CLASS_COLOR[m.classification]}" stroke="#15151c" stroke-width="1.5"/>`;
     })

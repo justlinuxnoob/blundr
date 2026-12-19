@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pieceSet: 'cburnett',
   sounds: true,
   soundVolume: 0.7,
+  showTricky: true,
 };
 
 export async function getSettings(): Promise<Settings> {

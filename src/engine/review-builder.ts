@@ -75,6 +75,7 @@ export function movesFromResults(g: ParsedGame, results: (MoveResult | undefined
         winBefore: r.winBefore * 100,
         accuracy: moveAccuracy(r.winBefore * 100, r.winAfter * 100),
         classification: r.classification,
+        ...(r.tricky ? { tricky: r.tricky } : {}),
         clockBefore: clock?.before,
         clockLeft: clock?.left,
         timeSpent: clock?.spent,

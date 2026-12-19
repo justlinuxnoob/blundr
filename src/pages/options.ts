@@ -42,6 +42,11 @@ async function render() {
         <label class="switch"><input type="checkbox" id="exploreEval" ${settings.exploreEval ? 'checked' : ''}><span class="track"></span></label>
       </div>
 
+      <div class="section">
+        <div><h3>Show Tricky moves</h3><p>Mark good moves that leave the opponent only one good answer. Off: they show as Best, Excellent or Good.</p></div>
+        <label class="switch"><input type="checkbox" id="showTricky" ${settings.showTricky ? 'checked' : ''}><span class="track"></span></label>
+      </div>
+
       <div class="section stack">
         <div><h3>Analysis depth</h3><p>Deeper analysis is more precise and takes longer. Applies to new reviews.</p></div>
         <div class="segmented" role="radiogroup">
@@ -132,6 +137,10 @@ async function render() {
     preview ??= new Sounds(true, v);
     preview.setVolume(v);
     void preview.playWhenReady('move');
+    toast('Saved');
+  });
+  document.getElementById('showTricky')!.addEventListener('change', async (e) => {
+    await saveSettings({ showTricky: (e.target as HTMLInputElement).checked });
     toast('Saved');
   });
   document.getElementById('exploreEval')!.addEventListener('change', async (e) => {

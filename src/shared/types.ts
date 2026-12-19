@@ -31,6 +31,7 @@ export type Classification =
   | 'book'
   | 'brilliant'
   | 'great'
+  | 'tricky'
   | 'best'
   | 'excellent'
   | 'good'
@@ -72,6 +73,28 @@ export interface MoveReview {
   clockBefore?: number;
   clockLeft?: number;
   timeSpent?: number;
+  /** Set when classification is "tricky" (2.0+). */
+  tricky?: TrickyInfo;
+}
+
+/** A Tricky move: Good or better, and the opponent has only one good answer. */
+export interface TrickyInfo {
+  /** What the move is without the Tricky label: best, excellent or good. */
+  base: Classification;
+  /** The one reply that holds (UCI). */
+  reply: string;
+  /** A natural-looking reply that loses (a capture or a check), SAN: the trap. */
+  trap?: string;
+  /** The opponent played a losing reply. */
+  fell: boolean;
+}
+
+/** One of the opponent's candidate replies, White POV like every eval here. */
+export interface ReplyLine {
+  move: string;
+  win: number;
+  cp?: number;
+  mate?: number;
 }
 
 export type ClassCounts = Record<Classification, number>;
@@ -107,6 +130,8 @@ export interface Settings {
   sounds: boolean;
   /** Volume of the board sounds, 0 to 1. */
   soundVolume: number;
+  /** Show the Tricky label (otherwise those moves show as Best, Excellent or Good). */
+  showTricky: boolean;
 }
 
 /** What the content script knows about the current Chess.com tab. */
@@ -142,6 +167,9 @@ export interface ColorSummary {
   mistakes: number;
   /** Misses (1.4+; absent in older summaries). */
   misses?: number;
+  /** Tricky moves, and how many of them the opponent fell for (2.0+). */
+  tricky?: number;
+  trickyFell?: number;
   blunders: number;
   blundersByPhase: Record<Phase, number>;
   /** Blunders made with under 30 s on the clock. */

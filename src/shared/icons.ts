@@ -3,6 +3,7 @@ import type { Classification } from './types';
 export const CLASS_COLOR: Record<Classification, string> = {
   brilliant: '#1BACA6',
   great: '#5C8BB0',
+  tricky: '#A77BD6',
   book: '#B39A7C',
   best: '#26C281',
   excellent: '#5DBB63',
@@ -27,6 +28,9 @@ const GLYPH: Record<Classification, string> = {
   best: '<path d="M10 4.2l1.75 3.55 3.92.57-2.84 2.77.67 3.9L10 13.15 6.5 15l.67-3.9-2.84-2.77 3.92-.57z" fill="#fff"/>',
   brilliant: mark(BANG, 7.4, 0.92) + mark(BANG, 12.6, 0.92),
   great: mark(BANG, 10),
+  // A fish hook: the move baits a natural reply that loses.
+  tricky:
+    '<circle cx="12" cy="4.9" r="1.45" fill="none" stroke="#fff" stroke-width="1.6"/><path d="M12 6.4v5.6a3.3 3.3 0 0 1-6.6 0V9.4l2.3 2.2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   excellent:
     '<path d="M5.3 9.2h2.1v6H5.3zM8.4 15.2V9.4l2.3-4.1c.9 0 1.6.8 1.4 1.7l-.4 1.8h2.8c.9 0 1.5.8 1.3 1.6l-.9 3.6c-.2.7-.8 1.2-1.5 1.2z" fill="#fff"/>',
   good: '<path d="M6.2 10.4l2.5 2.5 5.1-5.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',

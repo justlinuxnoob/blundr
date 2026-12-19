@@ -136,8 +136,9 @@ async function baselineRules(dir: string): Promise<Rules> {
     name: 'baseline',
     classifyMove: cls.classifyMove,
     moveFacts: cls.moveFacts,
-    // 1.7.0: only the leading run of moves in its small built-in book.
+    // 1.8+: any position in the Lichess book. 1.7.0: only the leading run of moves in its small built-in book.
     book: (g) => {
+      if (op.isBookPosition) return g.plies.map((p) => op.isBookPosition(p.fenAfter));
       let inBook = true;
       return g.plies.map((p) => (inBook = inBook && !!op.lookupBook(p.fenAfter)));
     },

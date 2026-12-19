@@ -50,6 +50,7 @@ export function moveAccuracy(winBefore: number, winAfter: number): number {
 export const CLASSIFICATIONS: Classification[] = [
   'brilliant',
   'great',
+  'tricky',
   'best',
   'excellent',
   'good',
@@ -63,6 +64,7 @@ export const CLASSIFICATIONS: Classification[] = [
 export const CLASS_LABEL: Record<Classification, string> = {
   brilliant: 'Brilliant',
   great: 'Great',
+  tricky: 'Tricky',
   book: 'Book',
   best: 'Best',
   excellent: 'Excellent',
@@ -74,7 +76,7 @@ export const CLASS_LABEL: Record<Classification, string> = {
 };
 
 export function emptyCounts(): ClassCounts {
-  return { brilliant: 0, great: 0, book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 };
+  return { brilliant: 0, great: 0, tricky: 0, book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 };
 }
 
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;

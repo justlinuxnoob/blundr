@@ -1,4 +1,4 @@
-import { Chess } from 'chess.js';
+import { Chess, type Move } from 'chess.js';
 import { expectedPoints, MATE_CP } from './analysis';
 import { bestCaptureGain, materialBalance, passed, sacrificeInfo, type MoveFacts } from './classify';
 import { CLASSIFY } from './classify-config';
@@ -34,7 +34,7 @@ export interface Brilliance {
   score: number;
   principles: Record<Principle, number>;
   /** A hard rule that rules Brilliant out, whatever the score. */
-  ruledOut?: 'inCheck' | 'recapture' | 'opening' | 'regained' | 'counterThreat' | 'notNeeded' | 'notTopLine';
+  ruledOut?: 'inCheck' | 'recapture' | 'pawnOnly' | 'opening' | 'regained' | 'counterThreat' | 'notNeeded' | 'notTopLine';
 }
 
 export interface BrillianceInput {
@@ -63,33 +63,49 @@ function thresholds(rating?: number) {
 /** Could a move with this sacrifice and loss (win% points) still score as Brilliant? */
 export function brilliantCandidate(facts: MoveFacts, lossPct: number, rating?: number, margin = 0): boolean {
   const t = thresholds(rating);
-  // A single pawn can still count when it is a lasting sacrifice (see pawnSacrifice).
-  return facts.legalMoves > 1 && !facts.inCheck && facts.sacrifice >= 1 && lossPct < t.best.zeroLoss + margin;
+  return facts.legalMoves > 1 && !facts.inCheck && facts.target >= CLASSIFY.brilliant.minTarget && facts.sacrifice >= t.sac.zero && lossPct < t.best.zeroLoss + margin;
 }
 
 /**
- * The material along the engine line after the move: whether the mover's
- * balance drops below where it started, whether it is back to at least that
- * within the mover's next `moves` moves, the balance after them (`net`, pawns,
- * from the mover's side), and whether the line mates for the mover by then.
+ * The material along the engine line after the move: whether the opponent
+ * takes the offered material (the mover's balance drops below where it
+ * started), whether the mover is back to at least that within the next
+ * `moves` moves, the balance after them (`net`, pawns, from the mover's
+ * side), and whether the line mates for the mover by then.
+ *
+ * Only the offered piece counts as the drop: an unrelated trade further down
+ * the line (19.Nf3 ...Rxd1+ 20.Rxd1, with the knight still en prise) is not
+ * "the sacrifice won back". If the mover moves the offered piece away, the
+ * offer is withdrawn and nothing later counts as a drop. Without a capturable
+ * piece (no target square), any drop in balance counts, as before 2.0.
+ * `declined`: there was an offered piece and the line never takes it.
  */
 export function materialPath(fenBefore: string, uci: string, pv: string[], mover: Color, moves: number) {
   const chess = new Chess(fenBefore);
   const start = materialBalance(chess, mover);
+  // Where the offered piece stands; null once the mover has moved it away.
+  let offered: string | null | undefined = sacrificeInfo(fenBefore, uci).targetSquare;
   chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
   let dropped = false;
   let regained = false;
   let mine = 1;
   let net = materialBalance(chess, mover) - start;
   for (const mv of pv) {
+    let m: Move;
     try {
-      chess.move({ from: mv.slice(0, 2), to: mv.slice(2, 4), promotion: mv[4] });
+      m = chess.move({ from: mv.slice(0, 2), to: mv.slice(2, 4), promotion: mv[4] });
     } catch {
       break;
     }
     const bal = materialBalance(chess, mover) - start;
-    if (bal < 0) dropped = true;
-    if (chess.isCheckmate()) return { dropped, regained, net, mate: chess.turn() !== mover[0] };
+    const ours = m.color === mover[0];
+    if (offered === undefined) {
+      if (bal < 0) dropped = true;
+    } else if (offered !== null) {
+      if (!ours && m.captured && m.to === offered && bal < 0) dropped = true;
+      else if (ours && m.from === offered && !dropped) offered = null;
+    }
+    if (chess.isCheckmate()) return { dropped, regained, net, mate: chess.turn() !== mover[0], declined: offered !== undefined && !dropped };
     if (chess.turn() !== mover[0]) {
       // The mover just moved.
       if (++mine > moves + 1) break;
@@ -97,7 +113,7 @@ export function materialPath(fenBefore: string, uci: string, pv: string[], mover
       if (dropped && bal >= 0) regained = true;
     }
   }
-  return { dropped, regained, net, mate: false };
+  return { dropped, regained, net, mate: false, declined: offered !== undefined && !dropped };
 }
 
 /** Mover's forced mate in N after the move, if any. */
@@ -193,9 +209,7 @@ export function brilliance(input: BrillianceInput, facts: MoveFacts): Brilliance
   // A line that mates (or an eval that says mate) is not "winning the material back".
   const mates = path.mate || mateFor(post, mover) !== undefined;
   const wonBack = path.dropped && path.regained && !mates;
-  // Pawns only: two or more count, a single pawn only when it stays given up.
-  const pawnsOnly = facts.target <= 1;
-  const sacrifice = pawnsOnly && held < t.sac.full ? (held >= 1 && !wonBack && !mates ? B.pawnSacrifice.singlePawn : 0) : up(held, t.sac.zero, t.sac.full);
+  const sacrifice = up(held, t.sac.zero, t.sac.full);
   const second = pre.second ? expectedPoints(pre.second, mover, rating) * 100 : undefined;
   // A mate only counts when the 2nd-best move doesn't mate as well: then the sacrifice wasn't needed.
   const mate = pre.second && mateFor({ ...pre.second, pv: [], depth: 0 }, mover) ? undefined : mateFor(post, mover);
@@ -226,21 +240,25 @@ export function brilliance(input: BrillianceInput, facts: MoveFacts): Brilliance
   };
 
   let best: Brilliance = { type: 'sacrifice', score: 0, principles };
-  if (sacrifice <= 0 || facts.legalMoves < 2) return best;
+  if (facts.legalMoves < 2) return best;
+  if (facts.target < B.minTarget) return { ...best, ruledOut: 'pawnOnly' };
+  if (sacrifice <= 0) return best;
 
   // Hard rules: no score can make these Brilliant.
   const moveNo = Number(input.fenBefore.split(' ')[5]) || 1;
-  // The engine's choice: ranked first, or no worse than its best line on the deeper look after the move.
-  const effectiveBest = isBest || loss <= B.bestMove.fullLoss;
+  // The engine's choice: ranked first, or about as good as its best line on the deeper look after the move.
+  const effectiveBest = isBest || loss <= B.choiceLoss;
   const topLine = effectiveBest || (B.topLines >= 2 && pre.second?.move === uci);
   // How much better the move is than the best other move (win%).
   const gapToAlternative = isBest ? (second !== undefined ? winBefore - second : undefined) : winAfter - winBefore;
   const ruledOut = ((): Brilliance['ruledOut'] => {
     if (facts.inCheck) return 'inCheck';
-    if (!topLine) return 'notTopLine';
     if (input.lastMove?.captured && facts.capture && input.lastMove.to === uci.slice(2, 4)) return 'recapture';
+    if (!topLine) return 'notTopLine';
     if (moveNo <= B.opening.untilMove && !(facts.target >= B.opening.minTarget && held >= t.sac.full && !wonBack)) return 'opening';
+    // Won back with less than a piece more, or a check the king just steps out of while the mover comes out ahead: a tactic.
     if (wonBack && path.net < R.minNet) return 'regained';
+    if (facts.givesCheck && path.declined && !mates && path.net >= R.declinedNet) return 'regained';
     if (counterThreat(input.fenBefore, uci, post, mover)) return 'counterThreat';
     if (effectiveBest && !mates && gapToAlternative !== undefined && gapToAlternative < B.minGapToSecond) return 'notNeeded';
     return undefined;

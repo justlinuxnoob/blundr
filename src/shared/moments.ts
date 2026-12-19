@@ -127,7 +127,7 @@ export function keyMoments(
     .filter((m) => m && ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(m.classification) && m.winDrop >= 5)
     .sort((a, b) => b.winDrop - a.winDrop)
     .slice(0, count);
-  return candidates
+  const swings: Moment[] = candidates
     .map((m) => {
       const k = m.ply - 1;
       const p = plies[k];
@@ -140,6 +140,20 @@ export function keyMoments(
       const timeTrouble = isTimeTrouble(m);
       const text = `Move ${no}${p.color === 'black' ? '…' : ''} ${p.san}: ${CLASS_LABEL[m.classification]}, ${explainMove(p, pre, post, winBefore, winAfter)}.${best ? ` Best was ${best}` : ''}`;
       return { k, swing: m.winDrop, text, timeTrouble };
-    })
-    .sort((a, b) => a.k - b.k);
+    });
+  // Tricky moves the opponent fell for: the trap worked.
+  const tricks: Moment[] = moves
+    .filter((m) => m?.classification === 'tricky' && m.tricky?.fell && plies[m.ply])
+    .slice(0, 2)
+    .map((m) => {
+      const k = m.ply - 1;
+      const p = plies[k];
+      const reply = plies[k + 1];
+      const no = Number(p.fenBefore.split(' ')[5]);
+      const holds = sanOf(p.fenAfter, m.tricky!.reply);
+      const opp = p.color === 'white' ? 'Black' : 'White';
+      const text = `Move ${no}${p.color === 'black' ? '…' : ''} ${p.san}: Tricky, ${holds ? `only ${holds} holds` : 'only one reply holds'}. ${opp} fell for it with ${reply.san}.`;
+      return { k, swing: 0, text, timeTrouble: false };
+    });
+  return [...swings, ...tricks].sort((a, b) => a.k - b.k);
 }

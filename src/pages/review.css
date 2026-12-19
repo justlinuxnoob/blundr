@@ -345,6 +345,7 @@ cg-board piece.dragging {
   height: 12px;
 }
 cg-board square.cls-book { background-color: rgba(179, 154, 124, 0.45); }
+cg-board square.cls-tricky { background-color: rgba(167, 123, 214, 0.45); }
 cg-board square.cls-best { background-color: rgba(38, 194, 129, 0.42); }
 cg-board square.cls-excellent { background-color: rgba(93, 187, 99, 0.42); }
 cg-board square.cls-good { background-color: rgba(126, 151, 173, 0.45); }
@@ -1114,3 +1115,11 @@ kbd {
     opacity: 0.25;
   }
 }
+
+.tricky-note {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2, #b9b9c2);
+}
+.tricky-note b { color: #A77BD6; font-weight: 600; }

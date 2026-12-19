@@ -12,7 +12,7 @@ export interface EngineLine {
 }
 
 export interface EngineResult {
-  /** Best line first, then the 2nd-best line when the position has one. */
+  /** Best line first, then the 2nd- (and 3rd-) best lines when asked for and the position has them. */
   lines: EngineLine[];
   best?: string;
   depth: number;
@@ -28,7 +28,7 @@ export const ENGINE_URL = '/engine/stockfish-19-lite-single.js';
 export interface AnalyzeOptions {
   /** Fixed node budget: the same result on every machine, only the time differs. */
   nodes: number;
-  multipv?: 1 | 2;
+  multipv?: 1 | 2 | 3;
   /** Safety cap so a pathological position can't stall the queue. */
   maxMs?: number;
   /**
@@ -144,7 +144,7 @@ export class Engine {
       if (!line.startsWith('info') || !line.includes(' pv ') || !line.includes(' score ')) return;
       if (/ (lowerbound|upperbound)/.test(line)) return;
       const idx = Number(line.match(/ multipv (\d+)/)?.[1] ?? 1) - 1;
-      if (idx > 1) return;
+      if (idx >= multipv) return;
       const d = Number(line.match(/ depth (\d+)/)?.[1] ?? 0);
       if (d < (lineDepth[idx] ?? 0)) return;
       const score = line.match(/ score (cp|mate) (-?\d+)/);
@@ -191,11 +191,12 @@ export class Engine {
  * Node budgets per position (same result on every machine; only time differs).
  * quick: 2-line pass on every position. full: 1 line. multipv: 2 lines, for
  * possible Great/Brilliant moves. verify: re-check of positions after a move
- * that looks like a Mistake or Blunder. Normal ≈ the old depth-16 analysis
+ * that looks like a Mistake or Blunder. tricky: 3 lines for the opponent after a
+ * possible Tricky move. Normal ≈ the old depth-16 analysis
  * (depth 16 used a median of 110-165k nodes on one line).
  */
 export const BUDGETS = {
-  normal: { label: 'Normal', quick: 30_000, full: 200_000, multipv: 350_000, verify: 1_000_000 },
-  deep: { label: 'Deep', quick: 30_000, full: 1_000_000, multipv: 1_500_000, verify: 3_000_000 },
+  normal: { label: 'Normal', quick: 30_000, full: 200_000, multipv: 350_000, verify: 1_000_000, tricky: 200_000 },
+  deep: { label: 'Deep', quick: 30_000, full: 1_000_000, multipv: 1_500_000, verify: 3_000_000, tricky: 1_000_000 },
 } as const;
 export type Budget = (typeof BUDGETS)[keyof typeof BUDGETS];

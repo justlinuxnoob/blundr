@@ -95,15 +95,18 @@ export const CLASSIFY = {
      * A sacrifice the engine line wins back within the mover's next `moves`
      * moves, without mating and without netting at least `minNet` pawns (a
      * piece) more than before, was a tactic, not a sacrifice: Best or Great at
-     * most. A deflection that wins the queen still counts.
+     * most. A deflection that wins the queen still counts. Only the offered
+     * piece counts as the drop (an unrelated trade in the line doesn't). An
+     * offering check the line never takes, while the mover ends `declinedNet`
+     * pawns or more ahead, is a tactic too (an in-between check that wins material).
      */
-    regain: { moves: 4, minNet: 3 },
+    regain: { moves: 4, minNet: 3, declinedNet: 1 },
     /**
      * When the sacrifice is the engine's choice, it must be at least this many
      * win% better than the best other move, unless it forces mate: a rook
      * given away in a dead draw where every move draws wasn't needed.
      */
-    minGapToSecond: 3,
+    minGapToSecond: 2,
     /**
      * Below `lowRatedBelow` a sacrifice may cost a little (bestMove.lowRated),
      * but the engine must still rank it first or second (or find it no worse
@@ -112,16 +115,20 @@ export const CLASSIFY = {
      */
     topLines: 2,
     /**
-     * Pawns only (the opponent's best capture takes a pawn): two or more pawns
-     * count in full; a single pawn counts as `singlePawn` (just enough for a
-     * type's requirement, rarely enough for the score) and only when the engine
-     * line doesn't win it back within `regain.moves` moves.
+     * Pawn-only sacrifices are never Brilliant: the opponent's best capture
+     * must take at least a knight's worth (PIECE_VALUE).
      */
-    pawnSacrifice: { singlePawn: 0.5 },
+    minTarget: 3,
+    /**
+     * A move the engine didn't rank first still counts as its own choice when
+     * it loses at most this many win% against the engine's best line on the
+     * deeper search after the move.
+     */
+    choiceLoss: 2,
     /** Ratings below this get the `lowRated` thresholds (chess.com is more generous with newer players). */
     lowRatedBelow: 1200,
     /** Win% lost vs the engine's best line: full marks up to `fullLoss`, none from `zeroLoss`. */
-    bestMove: { fullLoss: 1, zeroLoss: 4, lowRated: { fullLoss: 3, zeroLoss: 12 } },
+    bestMove: { fullLoss: 1, zeroLoss: 4, lowRated: { fullLoss: 6, zeroLoss: 15 } },
     /**
      * Win% without this move (the 2nd-best line, or the position before if
      * lower): full marks up to `full`, none from `zero` (plain curve; 90 ≈ +6).
@@ -154,31 +161,59 @@ export const CLASSIFY = {
     types: {
       mating: {
         required: ['matingAttack', 'sacrifice', 'bestMove'],
-        full: 0.85,
+        full: 0.77,
         weights: { matingAttack: 28, sacrifice: 22, bestMove: 18, heavySacrifice: 8, soundAfter: 6, onlyMove: 10, compensation: 8 },
       },
       sacrifice: {
         required: ['bestMove', 'sacrifice', 'soundAfter', 'notAlreadyWinning', 'independence'],
-        full: 0.88,
+        full: 0.8,
         weights: { bestMove: 20, sacrifice: 20, soundAfter: 15, notAlreadyWinning: 13, independence: 13, compensation: 6, heavySacrifice: 6, onlyMove: 7 },
       },
       combination: {
         required: ['bestMove', 'sacrifice', 'regainsMaterial', 'soundAfter', 'notAlreadyWinning', 'independence'],
-        full: 0.86,
+        full: 0.78,
         weights: { bestMove: 18, sacrifice: 18, regainsMaterial: 18, soundAfter: 15, independence: 15, notAlreadyWinning: 5, compensation: 3, onlyMove: 8 },
       },
       positional: {
         required: ['bestMove', 'sacrifice', 'lastingSacrifice', 'soundAfter', 'notAlreadyWinning', 'independence'],
-        full: 0.88,
+        full: 0.8,
         weights: { bestMove: 18, sacrifice: 18, lastingSacrifice: 18, soundAfter: 15, notAlreadyWinning: 13, independence: 13, compensation: 5 },
       },
       quiet: {
         required: ['quietMove', 'bestMove', 'sacrifice', 'soundAfter', 'notAlreadyWinning'],
-        full: 0.87,
+        full: 0.79,
         weights: { quietMove: 16, bestMove: 16, sacrifice: 18, soundAfter: 14, independence: 12, notAlreadyWinning: 6, onlyMove: 12, heavySacrifice: 6 },
       },
     },
   },
+} as const;
+
+/**
+ * Tricky: a good move that is hard to answer. The move itself loses at most
+ * `maxLoss` (Good or better, not already Brilliant or Great), and on the
+ * position after it the opponent's best reply holds while the 2nd- and
+ * 3rd-best replies each lose at least `replyGap` (plain Lichess curve, like
+ * "completely winning": whether a reply loses is a fact about the position).
+ * Only one good answer.
+ */
+export const TRICKY = {
+  maxLoss: 0.05,
+  /** Not when the game is already decided: the mover's winning chances before the move. */
+  minWinBefore: 0.1,
+  maxWinBefore: 0.9,
+  /** The 2nd-best reply loses at least this much (the 3rd, sorted below it, then does too). */
+  replyGap: 0.08,
+  /** The opponent needs at least this many legal replies (3 lines to compare). */
+  minReplies: 3,
+  /**
+   * Prefilter on the quick 2-line pass of the position after the move: only
+   * when the 2nd reply already looks this much worse does the analyzer spend
+   * a 3-line search on it. On 20 audit games this kept ~2 positions per game
+   * and lost none of the Tricky moves.
+   */
+  prefilterGap: 0.05,
+  /** The opponent "fell for it" when their actual reply loses at least this much. */
+  fellLoss: 0.08,
 } as const;
 
 export const PIECE_VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };

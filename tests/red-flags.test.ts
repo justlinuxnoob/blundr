@@ -78,7 +78,7 @@ describe('No Brilliant in the first 10 moves without a lasting piece sacrifice',
     const fen = fenAfter('d4 d5 e3');
     const i = agreed(fen, 'c7c5', 0, ['d4c5', 'e7e5'], { rating: 700 });
     expect(label(i)).not.toBe('brilliant');
-    expect(ruledOut(i)).toBe('opening');
+    expect(ruledOut(i)).toBe('pawnOnly');
   });
   it('a piece offered and won straight back (the fork trick 4...Nxe4) is not Brilliant', () => {
     const fen = fenAfter('e4 e5 Nf3 Nc6 Bc4 Nf6 Nc3');
@@ -102,9 +102,10 @@ describe('Pawn sacrifices', () => {
       expect(label(i)).not.toBe('brilliant');
     }
   });
-  it('a single pawn that stays given up counts as half a sacrifice', () => {
+  it('a pawn that stays given up is still never Brilliant (2.0: pawn-only sacrifices are a hard rule)', () => {
     const i = agreed(KG, 'f2f4', 30, ['e5f4', 'g1f3', 'g7g5', 'h2h4', 'g5g4', 'f3e5', 'd8h4'], { rating: 600 });
-    expect(brilliance(i, moveFacts(KG, 'f2f4')).principles.sacrifice).toBe(0.5);
+    expect(ruledOut(i)).toBe('pawnOnly');
+    expect(label(i)).not.toBe('brilliant');
   });
 });
 
@@ -148,6 +149,36 @@ describe('Material won back within 4 moves', () => {
   });
   it('materialPath sees the drop and the regain', () => {
     expect(materialPath(FORK_TRICK, 'f6e4', ['c3e4', 'd7d5', 'c4d3', 'd5e4', 'd3e4'], 'black', 4)).toMatchObject({ dropped: true, regained: true, mate: false, net: 1 });
+  });
+  it('an unrelated trade in the line is not the sacrifice won back (19.Nf3, knight left to ...Rxf3)', () => {
+    // 632-rated calibration game: chess.com marks 19.Nf3 Brilliant. ...Rxf3 loses to Qg8+; the line trades on d1 instead.
+    const fen = '2kr1r2/ppp3pQ/4p3/1q6/6P1/Pn5P/1PP2P2/1K1R2NR w - - 1 19';
+    const pv = ['d8d1', 'h1d1', 'b5e2', 'd1g1', 'b3c5', 'f3g5', 'e2f2', 'g1c1'];
+    expect(materialPath(fen, 'g1f3', pv, 'white', 4)).toMatchObject({ dropped: false, regained: false, declined: true });
+    const i: ClassifyInput = {
+      fenBefore: fen,
+      uci: 'g1f3',
+      mover: 'white',
+      rating: 632,
+      pre: cp(110, { best: 'd1d8', second: { move: 'g1f3', win: cp(34).win, cp: 34 } }),
+      post: cp(20, { pv }),
+      isBook: false,
+      lastMove: { to: 'b3', captured: false },
+    };
+    expect(label(i)).toBe('brilliant');
+  });
+  it('a check the king steps out of, winning material, is a tactic (puzzle 009XT, ...Bxh2+ then ...hxg6)', () => {
+    const fen = 'rn1qk2r/pp3ppp/3bp1N1/3p4/3Pn3/3BB3/PPP2PPP/RN1Q1RK1 b kq - 0 10';
+    const i: ClassifyInput = {
+      fenBefore: fen,
+      uci: 'd6h2',
+      mover: 'black',
+      pre: cp(-690, { best: 'd6h2', second: { move: 'h7g6', win: cp(26).win, cp: 26 } }),
+      post: cp(-664, { pv: ['g1h1', 'h7g6', 'd1g4', 'h8h4', 'e3g5', 'd8g5', 'g4g5', 'e4g5'] }),
+      isBook: false,
+      lastMove: { to: 'g6', captured: true },
+    };
+    expect(ruledOut(i)).toBe('regained');
   });
   it('13.Rxd7!! still counts: its line ends in mate (Opera Game)', () => {
     const m = operaMove(13, 'Rxd7');
